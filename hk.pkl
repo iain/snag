@@ -3,7 +3,9 @@ import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtin
 
 local linters = new Mapping<String, Step> {
   ["cargo_fmt"] = Builtins.cargo_fmt
-  ["cargo_clippy"] = Builtins.cargo_clippy
+  ["cargo_clippy"] = (Builtins.cargo_clippy) {
+    check = "cargo clippy --quiet --all-targets -- -D warnings"
+  }
 }
 
 hooks {

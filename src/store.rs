@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::entry::Entry;
-use crate::git::{History, git};
+use crate::git::{History, repo_name};
 
 const NEXT_ID: &str = "next-id";
 
 /// The entries of one repo: a directory with a Markdown file per entry.
 pub struct Store {
-    root: PathBuf,
+    history: History,
     repo: String,
     dir: PathBuf,
 }
@@ -30,14 +30,17 @@ impl Store {
         let root = root()?;
         let repo = repo_name()?;
         let dir = root.join(&repo);
-        Ok(Self { root, repo, dir })
+        Ok(Self {
+            history: History { root },
+            repo,
+            dir,
+        })
     }
 
     pub fn change(&self) -> Result<Change<'_>> {
         fs::create_dir_all(&self.dir)?;
-        let lock = File::create(self.root.join(".lock"))?;
+        let lock = File::create(self.history.root.join(".lock"))?;
         lock.lock()?;
-        History { root: &self.root }.start()?;
         self.save("edit by hand")?;
         Ok(Change {
             store: self,
@@ -46,8 +49,8 @@ impl Store {
     }
 
     fn save(&self, message: &str) -> Result<()> {
-        let history = History { root: &self.root };
-        history.save(&self.repo, &format!("{}: {message}", self.repo))
+        self.history
+            .save(&self.repo, &format!("{}: {message}", self.repo))
     }
 
     /// Warns about files it can't read, rather than hiding the others.
@@ -77,23 +80,36 @@ impl Store {
         read(id, &path)
     }
 
-    /// Fails when one of them doesn't exist, so a command does all or nothing.
-    pub fn entries_with(&self, ids: &[u32]) -> Result<Vec<Entry>> {
-        let ids = BTreeSet::from_iter(ids);
-        ids.into_iter().map(|id| self.entry(*id)).collect()
-    }
-
     pub fn path_of(&self, id: u32) -> PathBuf {
         self.dir.join(format!("{id}.md"))
     }
 }
 
 impl Change<'_> {
-    pub fn add(&self, mut entry: Entry) -> Result<Entry> {
-        entry.id = self.next_id()?;
-        fs::write(self.store.dir.join(NEXT_ID), format!("{}\n", entry.id + 1))?;
-        self.write(&entry)?;
-        Ok(entry)
+    pub fn entry(&self, id: u32) -> Result<Entry> {
+        self.store.entry(id)
+    }
+
+    /// Fails when one of them doesn't exist, so a command does all or nothing.
+    pub fn entries_with(&self, ids: &[u32]) -> Result<Vec<Entry>> {
+        let ids = BTreeSet::from_iter(ids);
+        ids.into_iter().map(|id| self.entry(*id)).collect()
+    }
+
+    /// Counted in a file, as a number must keep meaning the same snag after
+    /// it's done.
+    pub fn new_id(&self) -> Result<u32> {
+        let path = self.store.dir.join(NEXT_ID);
+        let id = if path.exists() {
+            fs::read_to_string(&path)?
+                .trim()
+                .parse()
+                .with_context(|| format!("{} doesn't hold a number", path.display()))?
+        } else {
+            1
+        };
+        fs::write(path, format!("{}\n", id + 1))?;
+        Ok(id)
     }
 
     pub fn write(&self, entry: &Entry) -> Result<()> {
@@ -110,22 +126,12 @@ impl Change<'_> {
     }
 
     /// Saves the change in the history, and lets the next process have its turn.
-    pub fn commit(self, message: &str) -> Result<()> {
-        self.store.save(message)
-    }
-
-    /// Counted in a file, as a number must keep meaning the same snag after
-    /// it's done.
-    fn next_id(&self) -> Result<u32> {
-        let path = self.store.dir.join(NEXT_ID);
-        if path.exists() {
-            fs::read_to_string(&path)?
-                .trim()
-                .parse()
-                .with_context(|| format!("{} doesn't hold a number", path.display()))
-        } else {
-            Ok(1)
-        }
+    pub fn commit(self, action: &str, entries: &[Entry]) -> Result<()> {
+        let names: Vec<String> = entries
+            .iter()
+            .map(|entry| format!("{}, {}", entry.id, entry.title))
+            .collect();
+        self.store.save(&format!("{action} {}", names.join("; ")))
     }
 }
 
@@ -145,27 +151,16 @@ fn id_of(path: &Path) -> Option<u32> {
 }
 
 fn root() -> Result<PathBuf> {
-    if let Some(dir) = set_var("SNAG_DIR") {
+    if let Some(dir) = non_empty_var("SNAG_DIR") {
         Ok(PathBuf::from(dir))
-    } else if let Some(state) = set_var("XDG_STATE_HOME") {
+    } else if let Some(state) = non_empty_var("XDG_STATE_HOME") {
         Ok(PathBuf::from(state).join("snag"))
     } else {
-        let home = set_var("HOME").context("HOME isn't set")?;
-        Ok(PathBuf::from(home).join(".local/state/snag"))
+        let home = env::home_dir().context("could not find the home directory")?;
+        Ok(home.join(".local/state/snag"))
     }
 }
 
-fn set_var(name: &str) -> Option<String> {
+fn non_empty_var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-/// The name of the main checkout's directory, also from another worktree.
-fn repo_name() -> Result<String> {
-    let git_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .context("not in a git repo")?;
-    let name = Path::new(&git_dir)
-        .parent()
-        .and_then(Path::file_name)
-        .context("could not find the repo's directory")?;
-    Ok(name.to_string_lossy().into_owned())
 }

@@ -8,7 +8,7 @@ const FENCE: &str = "+++\n";
 
 /// One problem on the list. It's stored as a Markdown file: these fields as
 /// TOML between two `+++` lines, then the body.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     #[serde(skip)]
     pub id: u32,
@@ -74,6 +74,11 @@ impl Entry {
             body: body.trim().to_string(),
             ..entry
         })
+    }
+
+    /// Says what happened to it.
+    pub fn report(&self, what: impl fmt::Display) {
+        println!("{}  {what}: {}", self.id, self.title);
     }
 
     pub fn is_rejected(&self) -> bool {

@@ -20,20 +20,6 @@ impl Sandbox {
         };
         fs::create_dir_all(sandbox.repo()).unwrap();
         git(&sandbox.repo(), &["init", "-q", "-b", "fix/tabs"]);
-        git(
-            &sandbox.repo(),
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "Start",
-            ],
-        );
         sandbox.gh("exit 1");
         sandbox
     }
@@ -81,6 +67,19 @@ impl Sandbox {
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("gh"), format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// GitHub has this one PR, for any number or branch asked for.
+    fn github_has(&self, pull_request: &str) {
+        self.gh(&format!(
+            "if [ \"$2\" = list ]; then echo '[{pull_request}]'; else echo '{pull_request}'; fi"
+        ));
+    }
+
+    fn list_after_sync_with(&self, pull_request: &str) -> String {
+        self.github_has(pull_request);
+        self.run(&["sync"]);
+        self.run(&["list"])
     }
 }
 
@@ -334,26 +333,13 @@ const MERGED: &str =
     r#"{"number":12,"state":"MERGED","mergedAt":"2999-01-01T00:00:00Z","isCrossRepository":false}"#;
 const CLOSED: &str = r#"{"number":12,"state":"CLOSED","mergedAt":null,"isCrossRepository":false}"#;
 
-impl Sandbox {
-    /// GitHub has this one PR, for any number or branch asked for.
-    fn github_has(&self, pull_request: &str) {
-        self.gh(&format!(
-            "if [ \"$2\" = list ]; then echo '[{pull_request}]'; else echo '{pull_request}'; fi"
-        ));
-    }
-}
-
 #[test]
 fn sync_opens_a_snag_once_the_pr_it_waits_for_is_no_longer_open() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
 
-    sandbox.github_has(OPEN);
-    sandbox.run(&["sync"]);
-    let before = sandbox.run(&["list"]);
-    sandbox.github_has(MERGED);
-    sandbox.run(&["sync"]);
-    let after = sandbox.run(&["list"]);
+    let before = sandbox.list_after_sync_with(OPEN);
+    let after = sandbox.list_after_sync_with(MERGED);
 
     assert!(before.contains("Tabs  (waiting for #12)"), "{before}");
     assert!(after.contains("Tabs\n"), "{after}");
@@ -380,12 +366,8 @@ fn sync_follows_a_taken_snag_from_its_branch_to_its_merged_pr() {
     sandbox.run(&["add", "Tabs", "--topic=a"]);
     sandbox.run(&["take", "1"]);
 
-    sandbox.github_has(OPEN);
-    sandbox.run(&["sync"]);
-    let in_review = sandbox.run(&["list"]);
-    sandbox.github_has(MERGED);
-    sandbox.run(&["sync"]);
-    let merged = sandbox.run(&["list"]);
+    let in_review = sandbox.list_after_sync_with(OPEN);
+    let merged = sandbox.list_after_sync_with(MERGED);
 
     assert!(in_review.contains("Tabs  (PR #12)"), "{in_review}");
     assert!(!merged.contains("Tabs"), "{merged}");
@@ -399,10 +381,8 @@ fn sync_opens_a_snag_again_when_its_pr_is_closed_without_merging() {
     sandbox.github_has(OPEN);
     sandbox.run(&["sync"]);
 
-    sandbox.github_has(CLOSED);
-    sandbox.run(&["sync"]);
+    let list = sandbox.list_after_sync_with(CLOSED);
 
-    let list = sandbox.run(&["list"]);
     assert!(list.contains("Tabs\n"), "{list}");
 }
 
@@ -415,10 +395,8 @@ fn sync_ignores_prs_that_cannot_hold_the_fix() {
     let from_a_fork = MERGED.replace("Repository\":false", "Repository\":true");
 
     for pull_request in [before_it_was_taken, from_a_fork] {
-        sandbox.github_has(&pull_request);
-        sandbox.run(&["sync"]);
+        let list = sandbox.list_after_sync_with(&pull_request);
 
-        let list = sandbox.run(&["list"]);
         assert!(list.contains("in progress on fix/tabs"), "{pull_request}");
     }
 }
@@ -473,6 +451,20 @@ fn a_dry_run_of_sync_only_says_what_would_change() {
 #[test]
 fn all_worktrees_of_a_repo_share_its_list() {
     let sandbox = Sandbox::new();
+    git(
+        &sandbox.repo(),
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Start",
+        ],
+    );
     let worktree = sandbox.dir.path().join("elsewhere");
     git(
         &sandbox.repo(),
@@ -503,4 +495,30 @@ fn outside_a_repo_there_is_no_list() {
         .assert()
         .failure()
         .stderr(contains("not in a git repo"));
+}
+
+#[test]
+fn sync_asks_github_once_about_snags_that_share_a_branch() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["add", "Windows", "--topic=a"]);
+    sandbox.run(&["take", "1", "2"]);
+    let calls = sandbox.dir.path().join("calls");
+    sandbox.gh(&format!("echo call >>'{}'; echo '[]'", calls.display()));
+
+    sandbox.run(&["sync"]);
+
+    assert_eq!(fs::read_to_string(calls).unwrap(), "call\n");
+}
+
+#[test]
+fn the_history_says_which_snags_a_sync_changed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
+    sandbox.github_has(MERGED);
+
+    sandbox.run(&["sync"]);
+
+    let last = git(&sandbox.store(), &["log", "-1", "--format=%s"]);
+    assert_eq!(last, "app: sync 1, Tabs\n");
 }

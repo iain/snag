@@ -39,8 +39,10 @@ pub fn sync(store: &Store, dry_run: bool) -> Result<()> {
     }
 
     if dry_run {
-        steps.iter().for_each(|(entry, step)| report(entry, step));
-    } else {
+        for (entry, step) in &steps {
+            entry.report(step);
+        }
+    } else if !steps.is_empty() {
         apply(store, steps)?;
     }
 
@@ -50,60 +52,64 @@ pub fn sync(store: &Store, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
-fn apply(store: &Store, mut steps: Vec<(Entry, Step)>) -> Result<()> {
+fn apply(store: &Store, steps: Vec<(Entry, Step)>) -> Result<()> {
     let change = store.change()?;
-    // Asking GitHub takes a while, and another session may have been faster.
-    steps.retain(|(entry, _)| store.entry(entry.id).is_ok_and(|now| now == *entry));
-    for (entry, step) in &steps {
-        match step {
-            Step::Set(status) => change.write(&Entry {
-                status: status.clone(),
-                ..entry.clone()
-            })?,
-            Step::Remove => change.remove(entry.id)?,
+    let mut changed = Vec::new();
+    for (mut entry, step) in steps {
+        // Asking GitHub takes a while, and another session may have been faster.
+        let is_unchanged = change.entry(entry.id).is_ok_and(|now| now == entry);
+        if is_unchanged {
+            entry.report(&step);
+            match step {
+                Step::Set(status) => {
+                    entry.status = status;
+                    change.write(&entry)?;
+                }
+                Step::Remove => change.remove(entry.id)?,
+            }
+            changed.push(entry);
         }
-        report(entry, step);
     }
-    change.commit("sync")
-}
-
-fn report(entry: &Entry, step: &Step) {
-    println!("{}  {step}: {}", entry.id, entry.title);
+    change.commit("sync", &changed)
 }
 
 fn next_step(entry: &Entry, github: &mut GitHub) -> Result<Option<Step>> {
-    match &entry.status {
+    let step = match &entry.status {
         Status::Waiting { waiting_for } => {
-            if let Some(number) = pull_request_number(waiting_for) {
-                match github.pull_request(number)?.state {
-                    State::Open => Ok(None),
-                    State::Merged | State::Closed => Ok(Some(Step::Set(Status::Open))),
-                }
-            } else if let Ok(date) = waiting_for.parse::<Date>()
-                && date <= today()
-            {
-                Ok(Some(Step::Set(Status::Open)))
+            if is_over(waiting_for, github)? {
+                Some(Step::Set(Status::Open))
             } else {
-                Ok(None)
+                None
             }
         }
         Status::InProgress { branch, since } => {
             let pull_requests = github.pull_requests_of(branch)?;
             if let Some(open) = pull_requests.iter().find(|pr| pr.state == State::Open) {
-                Ok(Some(Step::Set(Status::InReview { pr: open.number })))
+                Some(Step::Set(Status::InReview { pr: open.number }))
             } else if pull_requests.iter().any(|pr| pr.merged_after(*since)) {
                 // An older one is from an earlier use of the branch name.
-                Ok(Some(Step::Remove))
+                Some(Step::Remove)
             } else {
-                Ok(None)
+                None
             }
         }
         Status::InReview { pr } => match github.pull_request(*pr)?.state {
-            State::Open => Ok(None),
-            State::Merged => Ok(Some(Step::Remove)),
-            State::Closed => Ok(Some(Step::Set(Status::Open))),
+            State::Open => None,
+            State::Merged => Some(Step::Remove),
+            State::Closed => Some(Step::Set(Status::Open)),
         },
-        Status::Open | Status::Parked { .. } | Status::Rejected { .. } => Ok(None),
+        Status::Open | Status::Parked { .. } | Status::Rejected { .. } => None,
+    };
+    Ok(step)
+}
+
+fn is_over(waiting_for: &str, github: &mut GitHub) -> Result<bool> {
+    if let Some(number) = pull_request_number(waiting_for) {
+        Ok(github.pull_request(number)?.state != State::Open)
+    } else if let Ok(date) = waiting_for.parse::<Date>() {
+        Ok(date <= today())
+    } else {
+        Ok(false)
     }
 }
 

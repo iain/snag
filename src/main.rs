@@ -1,13 +1,13 @@
 mod entry;
 mod git;
 mod github;
+mod process;
 mod store;
 mod sync;
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
-use std::slice;
 
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -147,36 +147,47 @@ fn add(store: &Store, args: AddArgs) -> Result<()> {
         args.body
     };
     let change = store.change()?;
-    let entry = change.add(Entry {
-        id: 0,
+    let entry = Entry {
+        id: change.new_id()?,
         title: args.title,
         topic: args.topic,
         status: args.status.status(),
         files: args.files,
         found: args.found,
         body: body.trim().to_string(),
-    })?;
-    change.commit(&format!("add {}", names(slice::from_ref(&entry))))?;
+    };
+    change.write(&entry)?;
     println!("{}", entry.id);
-    Ok(())
+    change.commit("add", &[entry])
 }
 
 fn list(store: &Store, args: ListArgs) -> Result<()> {
-    let mut entries = match args.id {
-        Some(id) => vec![store.entry(id)?],
-        None => store.entries()?,
-    };
+    if let Some(id) = args.id {
+        let entry = store.entry(id)?;
+        if args.json {
+            print_json(store, &[entry])
+        } else {
+            show(store, &entry);
+            Ok(())
+        }
+    } else {
+        list_all(store, args)
+    }
+}
+
+fn list_all(store: &Store, args: ListArgs) -> Result<()> {
+    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) =
+        store.entries()?.into_iter().partition(Entry::is_rejected);
     let mut hidden = 0;
-    if args.id.is_none() && !args.all {
-        let total = entries.len();
-        entries.retain(|entry| !entry.is_rejected());
-        hidden = total - entries.len();
+    if args.all {
+        entries.extend(rejected);
+        entries.sort_by_key(|entry| entry.id);
+    } else {
+        hidden = rejected.len();
     }
 
     if args.json {
         print_json(store, &entries)?;
-    } else if args.id.is_some() {
-        entries.iter().for_each(|entry| show(store, entry));
     } else {
         show_topics(entries);
         if hidden > 0 {
@@ -206,7 +217,7 @@ fn take(store: &Store, args: TakeArgs) -> Result<()> {
         None => git::current_branch()?,
     };
     let change = store.change()?;
-    let mut entries = store.entries_with(&args.ids)?;
+    let mut entries = change.entries_with(&args.ids)?;
     for entry in &entries {
         if entry.status != Status::Open {
             bail!("{} is {}", entry.id, entry.status);
@@ -219,16 +230,16 @@ fn take(store: &Store, args: TakeArgs) -> Result<()> {
         };
         change.write(entry)?;
     }
-    change.commit(&format!("take {}", names(&entries)))?;
+    change.commit("take", &entries)?;
     for entry in entries {
-        println!("{}  {}: {}", entry.id, entry.status, entry.title);
+        entry.report(&entry.status);
     }
     Ok(())
 }
 
 fn done(store: &Store, args: DoneArgs) -> Result<()> {
     let change = store.change()?;
-    let mut entries = store.entries_with(&args.ids)?;
+    let mut entries = change.entries_with(&args.ids)?;
     let action = if let Some(reason) = args.rejected {
         for entry in &mut entries {
             entry.status = Status::Rejected {
@@ -243,20 +254,11 @@ fn done(store: &Store, args: DoneArgs) -> Result<()> {
         }
         "done"
     };
-    change.commit(&format!("{action} {}", names(&entries)))?;
+    change.commit(action, &entries)?;
     for entry in entries {
-        println!("{}  {action}: {}", entry.id, entry.title);
+        entry.report(action);
     }
     Ok(())
-}
-
-/// For the history: "1, Tabs forget their order; 2, Another".
-fn names(entries: &[Entry]) -> String {
-    let names: Vec<String> = entries
-        .iter()
-        .map(|entry| format!("{}, {}", entry.id, entry.title))
-        .collect();
-    names.join("; ")
 }
 
 fn show(store: &Store, entry: &Entry) {
