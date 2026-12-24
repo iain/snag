@@ -1,0 +1,14 @@
+[tools]
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test"
+
+[tasks.lint]
+description = "Check formatting and run clippy"
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
+
+[tasks.install]
+description = "Build snag and install it with cargo"
+run = "cargo install --path . --locked"

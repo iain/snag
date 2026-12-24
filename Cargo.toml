@@ -1,0 +1,20 @@
+[package]
+name = "snag"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A small, local list of problems found while working on something else"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+jiff = { version = "1.1.1", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tempfile = "3.27.0"
