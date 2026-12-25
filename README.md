@@ -145,7 +145,7 @@ The tests run the real binary in a sandbox with a fake `gh`, so they never touch
 
 `hk install` checks every commit in this repo. Messages follow [Conventional Commits](https://www.conventionalcommits.org), such as `feat: add colors to the list` or `fix(sync): follow the right branch`.
 
-Changes reach `main` through a pull request, which is squashed: its title becomes the commit message, so CI checks that too. The tests run on macOS after the merge, as GitHub has few machines for it. Run them yourself first if you have a Mac.
+Changes reach `main` through a pull request, which is squashed: its title becomes the commit message, so CI checks that too. The tests run on macOS after the merge, as GitHub has few machines for it. Run them yourself first if you have a Mac, or start the CI workflow by hand for your branch.
 
 Before you build a feature, read [BETS.md](BETS.md): it says what `snag` leaves out on purpose, and what would change that.
 
