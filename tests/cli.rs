@@ -421,6 +421,28 @@ fn an_edit_is_kept_when_the_editor_fails_after_saving_it() {
 }
 
 #[test]
+fn what_a_crashed_editor_leaves_to_recover_is_kept() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("touch \"$(dirname \"$1\")/.1.md.swp\"; exit 1")
+        .failure()
+        .stderr(contains("your edit is kept in"));
+}
+
+#[test]
+fn nobody_else_can_read_a_snag_while_it_is_edited() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("ls -ld \"$(dirname \"$1\")\"")
+        .success()
+        .stdout(contains("drwx------"));
+}
+
+#[test]
 fn editing_does_not_bring_back_a_snag_that_was_done_meanwhile() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a"]);
@@ -463,7 +485,8 @@ fn editing_says_when_nothing_changed() {
     sandbox
         .edit_with("true")
         .success()
-        .stdout("Nothing changed\n");
+        .stdout(contains("Nothing changed").and(contains("code --wait")))
+        .stderr(contains("/1.md"));
 }
 
 #[test]

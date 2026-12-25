@@ -146,7 +146,7 @@ struct ShowArgs {
     /// Only print the value of this field, or nothing when the snag doesn't have it
     #[arg(long, conflicts_with = "json", value_name = "NAME", value_parser = field_name())]
     field: Option<String>,
-    /// Open its file in $VISUAL or $EDITOR, to change anything about it
+    /// Change anything about it in $VISUAL or $EDITOR, which has to wait until you close the file, like code --wait
     #[arg(long, conflicts_with_all = ["json", "field"])]
     edit: bool,
 }
