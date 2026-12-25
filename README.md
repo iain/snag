@@ -10,13 +10,19 @@ $ snag add "Error names the wrong file" --topic sync
 
 $ snag list
 settings
-  5  Rename the old config key  (waiting for 2027-01-31)
+  5  Rename the old config key
+     waiting for 2027-01-31
+
 sync
-  3  Retry gives up after one timeout  (waiting for #12)
+  3  Retry gives up after one timeout
+     waiting for #12
   4  Error names the wrong file
+
 tab bar
-  1  Tabs forget their order  (in progress on fix/tab-order)
-  2  Closing the last tab leaves an empty window  (in progress on fix/tab-order)
+  1  Tabs forget their order
+     in progress on fix/tab-order
+  2  Closing the last tab leaves an empty window
+     in progress on fix/tab-order
 ```
 
 - **It keeps itself up to date.** `snag sync` looks at your pull requests on GitHub: a merged fix leaves the list, and what waited for #12 opens when that's merged.
@@ -66,6 +72,8 @@ A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
 | `rejected` | Not ever, with the reason, so it isn't argued again | |
 
 `snag take` only takes open ones.
+
+In a terminal, the list has colors and wraps long lines. `--color always` or `--color never` changes the colors, and so does setting `NO_COLOR`.
 
 ## With coding agents
 

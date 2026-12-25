@@ -3,20 +3,20 @@ mod git;
 mod github;
 mod output;
 mod process;
+mod show;
 mod store;
 mod sync;
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, ColorChoice, Parser, Subcommand};
 use jiff::Timestamp;
 use serde::Serialize;
 
 use entry::{Entry, Status, trim_blank_lines};
-use output::say;
+use output::{say, terminal_width};
 use store::Store;
 
 /// A small, local list of problems found while working on something else.
@@ -25,6 +25,9 @@ use store::Store;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Use colors; auto does in a terminal, unless NO_COLOR is set
+    #[arg(long, global = true, value_name = "WHEN", default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
 }
 
 #[derive(Subcommand)]
@@ -149,7 +152,8 @@ fn one_line(text: &str) -> Result<String, String> {
 }
 
 fn main() -> Result<()> {
-    let command = Cli::parse().command;
+    let Cli { command, color } = Cli::parse();
+    use_colors(color);
     let store = Store::open()?;
     match command {
         Command::Add(args) => add(&store, args),
@@ -158,6 +162,15 @@ fn main() -> Result<()> {
         Command::Done(args) => done(&store, args),
         Command::Sync { dry_run } => sync::sync(&store, dry_run),
     }
+}
+
+fn use_colors(when: ColorChoice) {
+    let choice = match when {
+        ColorChoice::Auto => anstream::ColorChoice::Auto,
+        ColorChoice::Always => anstream::ColorChoice::Always,
+        ColorChoice::Never => anstream::ColorChoice::Never,
+    };
+    choice.write_global();
 }
 
 fn add(store: &Store, args: AddArgs) -> Result<()> {
@@ -197,7 +210,7 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
         if args.json {
             print_json(store, &[entry])
         } else {
-            show(store, &entry);
+            say(show::details(&entry, &store.path_of(id)));
             Ok(())
         }
     } else {
@@ -222,9 +235,15 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
     if args.json {
         print_json(store, &entries)?;
     } else {
-        show_topics(entries);
+        let mut parts = Vec::new();
+        if !entries.is_empty() {
+            parts.push(show::topics(&entries, terminal_width()));
+        }
         if hidden > 0 {
-            say(format!("{hidden} rejected, see --all"));
+            parts.push(format!("{hidden} rejected, see --all"));
+        }
+        if !parts.is_empty() {
+            say(parts.join("\n\n"));
         }
     }
     Ok(())
@@ -292,40 +311,4 @@ fn done(store: &Store, args: DoneArgs) -> Result<()> {
         entry.report(action);
     }
     Ok(())
-}
-
-fn show(store: &Store, entry: &Entry) {
-    say(format!("{}  {}", entry.id, entry.title));
-    say(format!("topic: {}", entry.topic));
-    say(format!("status: {}", entry.status));
-    if !entry.files.is_empty() {
-        say(format!("files: {}", entry.files.join(", ")));
-    }
-    if let Some(found) = &entry.found {
-        say(format!("found: {found}"));
-    }
-    say(format!("path: {}", store.path_of(entry.id).display()));
-    if !entry.body.is_empty() {
-        say(format!("\n{}", entry.body));
-    }
-}
-
-fn show_topics(entries: Vec<Entry>) {
-    let mut topics: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
-    for entry in entries {
-        topics.entry(entry.topic.clone()).or_default().push(entry);
-    }
-    for (topic, entries) in topics {
-        say(topic);
-        for entry in entries {
-            if entry.status == Status::Open {
-                say(format!("  {}  {}", entry.id, entry.title));
-            } else {
-                say(format!(
-                    "  {}  {}  ({})",
-                    entry.id, entry.title, entry.status
-                ));
-            }
-        }
-    }
 }

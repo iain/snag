@@ -53,6 +53,7 @@ impl Sandbox {
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("PATH", path)
             .env_remove("SNAG_DIR")
+            .env_remove("CLICOLOR_FORCE")
             .args(args);
         command
     }
@@ -137,6 +138,71 @@ fn an_added_snag_is_on_the_list_under_its_topic() {
 }
 
 #[test]
+fn the_list_is_easy_to_scan() {
+    let sandbox = Sandbox::new();
+    for number in 1..=9 {
+        sandbox.run(&["add", "Old", "--topic=a"]);
+        sandbox.run(&["done", &number.to_string()]);
+    }
+    sandbox.run(&["add", "Tabs", "--topic=tab bar"]);
+    sandbox.run(&["add", "Retry", "--topic=sync", "--waiting-for=#12"]);
+    sandbox.run(&["add", "Rare", "--topic=sync", "--rejected=too rare"]);
+    let file = sandbox.store().join("app/10.md");
+    fs::rename(file, sandbox.store().join("app/9.md")).unwrap();
+
+    let list = sandbox.run(&["list"]);
+
+    assert_eq!(
+        list,
+        "\
+sync
+  11  Retry
+      waiting for #12
+
+tab bar
+   9  Tabs
+
+1 rejected, see --all
+"
+    );
+}
+
+#[test]
+fn colors_help_reading_but_only_when_asked_for_outside_a_terminal() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
+    sandbox.run(&["add", "Rare", "--topic=a", "--parked=later"]);
+    let plain = "a\n  1  Tabs\n     waiting for #12\n  2  Rare\n     parked: later\n";
+
+    let colored = sandbox.run(&["list", "--color=always"]);
+
+    let expected = "\
+<1>a<0>
+  <36>1<0>  Tabs
+     <33>waiting for #12<0>
+  <2>2<0>  <2>Rare<0>
+     <2>parked: later<0>
+";
+    let expected = expected.replace('<', "\u{1b}[").replace('>', "m");
+    assert_eq!(colored, expected);
+    assert_eq!(sandbox.run(&["list"]), plain);
+    assert_eq!(sandbox.run(&["list", "--color=never"]), plain);
+}
+
+#[test]
+fn one_snag_has_colors_too_but_not_in_its_text() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--body=# Why"]);
+
+    let colored = sandbox.run(&["list", "1", "--color=always"]);
+
+    let expected = "<36>1<0>  <1>Tabs<0>\n<2>topic:<0> a\n<2>status:<0> open\n";
+    let expected = expected.replace('<', "\u{1b}[").replace('>', "m");
+    assert!(colored.starts_with(&expected), "{colored:?}");
+    assert!(colored.ends_with("\n\n# Why\n"), "{colored:?}");
+}
+
+#[test]
 fn listing_one_snag_shows_everything_known_about_it() {
     let sandbox = Sandbox::new();
     sandbox
@@ -194,14 +260,14 @@ fn the_list_says_what_holds_a_snag_up_and_only_counts_the_rejected_ones() {
     let list = sandbox.run(&["list"]);
     let all = sandbox.run(&["list", "--all"]);
 
-    assert!(list.contains("Later  (waiting for #12)"), "{list}");
+    assert!(list.contains("Later\n     waiting for #12"), "{list}");
     assert!(
-        list.contains("Not now  (parked: needs a decision)"),
+        list.contains("Not now\n     parked: needs a decision"),
         "{list}"
     );
     assert!(!list.contains("Never"), "{list}");
     assert!(list.contains("1 rejected"), "{list}");
-    assert!(all.contains("Never  (rejected: too rare)"), "{all}");
+    assert!(all.contains("Never\n     rejected: too rare"), "{all}");
 }
 
 #[test]
@@ -213,7 +279,7 @@ fn a_snag_can_be_done_by_rejecting_it_which_keeps_the_reason() {
 
     let all = sandbox.run(&["list", "--all"]);
     assert!(
-        all.contains("Rare race  (rejected: it fails closed)"),
+        all.contains("Rare race\n     rejected: it fails closed"),
         "{all}"
     );
 }
@@ -226,7 +292,10 @@ fn taking_a_snag_puts_it_in_progress_on_the_current_branch() {
     sandbox.run(&["take", "1"]);
 
     let list = sandbox.run(&["list"]);
-    assert!(list.contains("Tabs  (in progress on fix/tabs)"), "{list}");
+    assert!(
+        list.contains("Tabs\n     in progress on fix/tabs"),
+        "{list}"
+    );
 }
 
 #[test]
@@ -243,7 +312,7 @@ fn take_claims_all_the_given_snags_or_none() {
         .stderr(contains("2 is in progress on fix/other"));
 
     let list = sandbox.run(&["list"]);
-    assert!(list.contains("1  Free\n"), "{list}");
+    assert!(list.contains("1  Free\n  2"), "{list}");
     assert!(list.contains("in progress on fix/other"), "{list}");
 }
 
@@ -364,8 +433,8 @@ fn sync_opens_a_snag_once_the_pr_it_waits_for_is_no_longer_open() {
     let before = sandbox.list_after_sync_with(OPEN);
     let after = sandbox.list_after_sync_with(MERGED);
 
-    assert!(before.contains("Tabs  (waiting for #12)"), "{before}");
-    assert!(after.contains("Tabs\n"), "{after}");
+    assert!(before.contains("Tabs\n     waiting for #12"), "{before}");
+    assert_eq!(after, "a\n  1  Tabs\n");
 }
 
 #[test]
@@ -378,9 +447,15 @@ fn sync_opens_a_snag_on_the_date_it_waits_for() {
     sandbox.run(&["sync"]);
 
     let list = sandbox.run(&["list"]);
-    assert!(list.contains("Due\n"), "{list}");
-    assert!(list.contains("Early  (waiting for 2999-01-31)"), "{list}");
-    assert!(list.contains("Vague  (waiting for the release)"), "{list}");
+    assert!(list.contains("Due\n  2  Early"), "{list}");
+    assert!(
+        list.contains("Early\n     waiting for 2999-01-31"),
+        "{list}"
+    );
+    assert!(
+        list.contains("Vague\n     waiting for the release"),
+        "{list}"
+    );
 }
 
 #[test]
@@ -392,7 +467,7 @@ fn sync_follows_a_taken_snag_from_its_branch_to_its_merged_pr() {
     let in_review = sandbox.list_after_sync_with(OPEN);
     let merged = sandbox.list_after_sync_with(MERGED);
 
-    assert!(in_review.contains("Tabs  (PR #12)"), "{in_review}");
+    assert!(in_review.contains("Tabs\n     PR #12"), "{in_review}");
     assert!(!merged.contains("Tabs"), "{merged}");
 }
 
@@ -406,7 +481,7 @@ fn sync_opens_a_snag_again_when_its_pr_is_closed_without_merging() {
 
     let list = sandbox.list_after_sync_with(CLOSED);
 
-    assert!(list.contains("Tabs\n"), "{list}");
+    assert_eq!(list, "a\n  1  Tabs\n");
 }
 
 #[test]
@@ -440,8 +515,8 @@ fn sync_does_what_it_can_when_github_does_not_answer() {
         .stderr(contains("#12").and(contains("no network")));
 
     let list = sandbox.run(&["list"]);
-    assert!(list.contains("Stuck  (waiting for #12)"), "{list}");
-    assert!(list.contains("Due\n"), "{list}");
+    assert!(list.contains("Stuck\n     waiting for #12"), "{list}");
+    assert!(list.ends_with("  2  Due\n"), "{list}");
 }
 
 #[test]
@@ -457,7 +532,7 @@ fn sync_leaves_a_snag_alone_that_another_session_changed_meanwhile() {
     sandbox.run(&["sync"]);
 
     let all = sandbox.run(&["list", "--all"]);
-    assert!(all.contains("Tabs  (rejected: too rare)"), "{all}");
+    assert!(all.contains("Tabs\n     rejected: too rare"), "{all}");
 }
 
 #[test]
@@ -470,7 +545,7 @@ fn a_dry_run_of_sync_only_says_what_would_change() {
 
     assert_eq!(output, "1  open: Tabs\n");
     let list = sandbox.run(&["list"]);
-    assert!(list.contains("Tabs  (waiting for #12)"), "{list}");
+    assert!(list.contains("Tabs\n     waiting for #12"), "{list}");
 }
 
 #[test]
@@ -777,7 +852,7 @@ fn sync_opens_a_taken_snag_whose_pr_was_closed_before_it_was_seen() {
 
     let list = sandbox.list_after_sync_with(CLOSED);
 
-    assert!(list.contains("Tabs\n"), "{list}");
+    assert_eq!(list, "a\n  1  Tabs\n");
 }
 
 #[test]
@@ -789,7 +864,7 @@ fn sync_follows_your_own_pr_from_a_fork() {
     let from_my_fork = OPEN.replace("Repository\":false", "Repository\":true");
     let list = sandbox.list_after_sync_with(&from_my_fork);
 
-    assert!(list.contains("Tabs  (PR #12)"), "{list}");
+    assert!(list.contains("Tabs\n     PR #12"), "{list}");
 }
 
 /// With an author, `gh` matches every branch that starts with the name.
