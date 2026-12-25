@@ -2,8 +2,9 @@ use std::fmt::Display;
 use std::io::{self, ErrorKind, Write};
 use std::process::exit;
 
-/// Prints a line, without its colors when they're not wanted. Stops quietly when nobody reads on, as with `| head`, so
-/// only use it when the work is done.
+/// Prints a line, without its colors when they're not wanted.
+/// Stops quietly when nobody reads on, as with `| head`, so only use it when
+/// the work is done.
 pub fn say(line: impl Display) {
     if let Err(error) = writeln!(anstream::stdout(), "{line}") {
         if error.kind() == ErrorKind::BrokenPipe {

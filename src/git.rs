@@ -25,8 +25,7 @@ pub fn forget_current_repo() -> Result<()> {
 
 /// The repo's own git directory, which all its worktrees share.
 pub fn git_dir() -> Result<PathBuf> {
-    let path = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .context("not in a git repo")?;
+    let path = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     Ok(shared_by_worktrees(Path::new(&path)))
 }
 
