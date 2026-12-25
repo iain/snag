@@ -113,7 +113,7 @@ found = "the review of #12"
 Reload after dragging a tab: the old order is back.
 ```
 
-Edit them however you like, for example with `snag show 1 --edit`, which also checks the file afterwards. That's how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`. Fields of your own are kept, though `--json` leaves them out, but comments between the `+++` lines aren't.
+Edit them however you like, for example with `snag show 1 --edit`. That checks the file when you close it, and doesn't overwrite what another session changed meanwhile. The editor has to wait until you close the file, so use `code --wait` and not `code`. That's how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`. Fields of your own are kept, though `--json` leaves them out, but comments between the `+++` lines aren't.
 
 The directory is a git repo of its own, with a commit for every change. Edits by hand are committed at the next change. To get a snag back that was removed:
 

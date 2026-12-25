@@ -1,4 +1,4 @@
-mod editor;
+mod edit;
 mod entry;
 mod git;
 mod github;
@@ -223,7 +223,7 @@ fn main() -> Result<()> {
     match command {
         Command::Add(args) => add(&Store::open()?, args),
         Command::List(args) => list(args),
-        Command::Show(args) => show(&Store::open()?.list, args),
+        Command::Show(args) => show(&Store::open()?, args),
         Command::Take(args) => take(&Store::open()?, args),
         Command::Done(args) => done(&Store::open()?, args),
         Command::Sync { dry_run } => sync::sync(&Store::open()?, dry_run),
@@ -278,19 +278,12 @@ fn list(args: ListArgs) -> Result<()> {
     }
 }
 
-fn show(list: &List, args: ShowArgs) -> Result<()> {
+fn show(store: &Store, args: ShowArgs) -> Result<()> {
     if args.edit {
-        edit(list, args.id)
+        edit::edit(store, args.id)
     } else {
-        print_one(list, args)
+        print_one(&store.list, args)
     }
-}
-
-/// Doesn't read the snag first, so a mistake in its file can be fixed.
-fn edit(list: &List, id: u32) -> Result<()> {
-    editor::edit(&list.existing_path_of(id)?)?;
-    list.entry(id)?;
-    Ok(())
 }
 
 fn print_one(list: &List, args: ShowArgs) -> Result<()> {

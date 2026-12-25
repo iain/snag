@@ -87,6 +87,21 @@ impl Sandbox {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    fn json(&self, args: &[&str]) -> serde_json::Value {
+        serde_json::from_str(&self.run(args)).unwrap()
+    }
+
+    /// Edits snag 1 with a script as the editor, which gets the file as $1.
+    fn edit_with(&self, script: &str) -> assert_cmd::assert::Assert {
+        let editor = self.dir.path().join("bin/editor");
+        fs::write(&editor, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+        self.snag(&["show", "1", "--edit"])
+            .env("EDITOR", "editor")
+            .env("TMPDIR", self.dir.path())
+            .assert()
+    }
+
     /// Replaces the GitHub CLI with a script.
     fn gh(&self, script: &str) {
         let bin = self.dir.path().join("bin");
@@ -285,10 +300,9 @@ fn the_json_of_one_snag_is_the_same_as_in_the_list() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a", "--body=Why"]);
 
-    let json =
-        |args: &[&str]| -> serde_json::Value { serde_json::from_str(&sandbox.run(args)).unwrap() };
+    let shown = sandbox.json(&["show", "1", "--json"]);
 
-    assert_eq!(json(&["show", "1", "--json"]), json(&["list", "--json"])[0]);
+    assert_eq!(shown, sandbox.json(&["list", "--json"])[0]);
 }
 
 #[test]
@@ -367,6 +381,89 @@ fn a_mistake_made_in_the_editor_can_be_fixed_there() {
     edit("s/opne/open/").success();
 
     assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
+}
+
+#[test]
+fn editing_does_not_undo_what_another_session_did_meanwhile() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let snag = assert_cmd::cargo::cargo_bin("snag");
+
+    let edit = sandbox.edit_with(&format!(
+        "'{}' take 1 >/dev/null; echo 'My notes' >> \"$1\"",
+        snag.display()
+    ));
+
+    let error = String::from_utf8(edit.failure().get_output().stderr.clone()).unwrap();
+    assert!(error.contains("changed while you were editing"), "{error}");
+    let shown = sandbox.run(&["show", "1"]);
+    assert!(shown.contains("in progress on fix/tabs"), "{shown}");
+    assert!(!shown.contains("My notes"), "{shown}");
+    let kept = error
+        .split_whitespace()
+        .find(|word| word.contains("1.md"))
+        .unwrap()
+        .trim_end_matches(':');
+    assert!(fs::read_to_string(kept).unwrap().contains("My notes"));
+}
+
+#[test]
+fn an_edit_is_kept_when_the_editor_fails_after_saving_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("echo 'My notes' >> \"$1\"; exit 1")
+        .failure()
+        .stderr(contains("your edit is kept in").and(contains("\"editor\" failed")));
+
+    assert!(!sandbox.run(&["show", "1"]).contains("My notes"));
+}
+
+#[test]
+fn editing_does_not_bring_back_a_snag_that_was_done_meanwhile() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let snag = assert_cmd::cargo::cargo_bin("snag");
+
+    sandbox
+        .edit_with(&format!(
+            "'{}' done 1 >/dev/null; echo 'My notes' >> \"$1\"",
+            snag.display()
+        ))
+        .failure()
+        .stderr(contains("there is no snag 1"));
+
+    assert_eq!(sandbox.run(&["list"]), "Nothing on the list\n");
+}
+
+#[test]
+fn an_edit_is_in_the_history_without_other_files_of_the_editor() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("cp \"$1\" \"$1~\"; echo 'My notes' >> \"$1\"")
+        .success();
+
+    let store = sandbox.store();
+    assert_eq!(
+        git(&store, &["log", "-1", "--format=%s"]).trim(),
+        "app: edit 1, Tabs"
+    );
+    assert!(git(&store, &["show", "HEAD:app/1.md"]).contains("My notes"));
+    assert!(!store.join("app/1.md~").exists());
+}
+
+#[test]
+fn editing_says_when_nothing_changed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("true")
+        .success()
+        .stdout("Nothing changed\n");
 }
 
 #[test]
@@ -608,7 +705,7 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
         "--body=Why",
     ]);
 
-    let list: serde_json::Value = serde_json::from_str(&sandbox.run(&["list", "--json"])).unwrap();
+    let list = sandbox.json(&["list", "--json"]);
 
     assert_eq!(
         list,
@@ -870,9 +967,8 @@ fn the_json_list_says_which_repo_a_snag_is_from() {
     sandbox.run(&["add", "Tabs", "--topic=a"]);
     sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
 
-    let list = sandbox.run(&["list", "--all-repos", "--json"]);
+    let list = sandbox.json(&["list", "--all-repos", "--json"]);
 
-    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list[0]["repo"], "app");
     assert_eq!(list[0]["title"], "Tabs");
     assert_eq!(list[1]["repo"], "infra");

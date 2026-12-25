@@ -160,7 +160,13 @@ impl List {
         read(id, &self.existing_path_of(id)?)
     }
 
-    pub fn existing_path_of(&self, id: u32) -> Result<PathBuf> {
+    /// Everything in its file, also when there's a mistake in it.
+    pub fn text_of(&self, id: u32) -> Result<Vec<u8>> {
+        let path = self.existing_path_of(id)?;
+        fs::read(&path).with_context(|| format!("could not read {}", path.display()))
+    }
+
+    fn existing_path_of(&self, id: u32) -> Result<PathBuf> {
         let path = self.path_of(id);
         if is_missing(&path) {
             bail!("there is no snag {id}");
@@ -199,25 +205,29 @@ impl Change<'_> {
         // The counter can be behind when files were added by hand.
         let highest = self.store.list.ids()?.last().copied().unwrap_or(0);
         let id = next.max(highest + 1);
-        self.replace(&path, &format!("{}\n", id + 1))?;
+        self.replace(&path, format!("{}\n", id + 1).as_bytes())?;
         Ok(id)
     }
 
     pub fn write(&self, entry: &Entry) -> Result<()> {
+        self.write_text(entry.id, entry.render()?.as_bytes())
+    }
+
+    pub fn write_text(&self, id: u32, text: &[u8]) -> Result<()> {
         self.claim_list()?;
-        self.replace(&self.store.list.path_of(entry.id), &entry.render()?)
+        self.replace(&self.store.list.path_of(id), text)
     }
 
     /// Only when there's something to change, so a mistake in the wrong repo
     /// doesn't keep the right one out.
     fn claim_list(&self) -> Result<()> {
         let owner = format!("{}\n", self.store.git_dir.display());
-        self.replace(&self.store.list.dir.join(OWNER), &owner)
+        self.replace(&self.store.list.dir.join(OWNER), owner.as_bytes())
     }
 
     /// In one step, so nobody reads half a file, or is left with one after a
     /// crash or on a full disk.
-    fn replace(&self, path: &Path, text: &str) -> Result<()> {
+    fn replace(&self, path: &Path, text: &[u8]) -> Result<()> {
         let new = self.store.list.dir.join(".new");
         fs::write(&new, text)?;
         fs::rename(new, path)?;
