@@ -118,6 +118,11 @@ impl Sandbox {
     }
 }
 
+/// Puts a link to itself there, which nobody can read, not even root.
+fn unreadable(path: &Path) {
+    symlink(path, path).unwrap();
+}
+
 /// Set when the tests run from a git hook, and they'd lead to the real repo.
 fn git_variables() -> impl Iterator<Item = String> {
     std::env::vars()
@@ -478,6 +483,7 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
     assert_eq!(
         list,
         serde_json::json!([{
+            "repo": "app",
             "id": 1,
             "title": "Tabs",
             "topic": "a",
@@ -665,6 +671,151 @@ fn every_command_can_be_run_for_another_repo() {
         .assert()
         .success()
         .stdout(contains("Slow DNS").and(contains("fix/dns")));
+}
+
+#[test]
+fn the_lists_of_all_repos_can_be_shown_from_anywhere() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=tab bar"]);
+    sandbox.run(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"]);
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["list", "--all-repos"])
+        .assert()
+        .success()
+        .stdout(
+            "\
+app
+  tab bar
+    1  Tabs
+
+infra
+  dns
+    1  Slow DNS
+",
+        );
+}
+
+#[test]
+fn repos_with_nothing_to_show_are_left_out() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["add", "Colors", "--topic=a", "--rejected=ugly"]);
+    sandbox.run(&[
+        "-C",
+        "../infra",
+        "add",
+        "DNS",
+        "--topic=b",
+        "--rejected=rare",
+    ]);
+
+    assert_eq!(
+        sandbox.run(&["list", "--all-repos"]),
+        "app\n  a\n    1  Tabs\n\n2 rejected, see --all\n"
+    );
+    assert!(
+        sandbox
+            .run(&["list", "--all-repos", "--all"])
+            .contains("DNS")
+    );
+}
+
+#[test]
+fn without_any_list_there_is_nothing_in_all_repos() {
+    let sandbox = Sandbox::new();
+
+    assert_eq!(
+        sandbox.run(&["list", "--all-repos"]),
+        "Nothing on the list\n"
+    );
+}
+
+#[test]
+fn the_json_list_says_which_repo_a_snag_is_from() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
+
+    let list = sandbox.run(&["list", "--all-repos", "--json"]);
+
+    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list[0]["repo"], "app");
+    assert_eq!(list[0]["title"], "Tabs");
+    assert_eq!(list[1]["repo"], "infra");
+    assert_eq!(list[1]["title"], "DNS");
+}
+
+#[test]
+fn a_list_that_cannot_be_read_does_not_hide_the_other_repos() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
+    unreadable(&sandbox.store().join("app"));
+
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .assert()
+        .success()
+        .stdout("infra\n  b\n    1  DNS\n")
+        .stderr(contains("state/snag/app"));
+    sandbox
+        .snag(&["list", "--all-repos", "--json"])
+        .assert()
+        .failure()
+        .stdout(contains("DNS"))
+        .stderr(contains("1 could not be read"));
+}
+
+#[test]
+fn files_next_to_the_lists_are_not_lists() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let notes = sandbox.repo().join("notes.txt");
+    fs::write(&notes, "").unwrap();
+    symlink(&notes, sandbox.store().join("notes.txt")).unwrap();
+
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn a_snag_that_cannot_be_reached_is_not_taken_for_a_finished_one() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    unreadable(&sandbox.store().join("app/2.md"));
+
+    sandbox
+        .snag(&["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"))
+        .stderr(contains("app/2.md"));
+    sandbox
+        .snag(&["list", "2"])
+        .assert()
+        .failure()
+        .stderr(contains("app/2.md"));
+}
+
+#[test]
+fn a_directory_with_lists_that_cannot_be_read_is_named() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.repo().join("notes.txt");
+    fs::write(&file, "").unwrap();
+
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .env("SNAG_DIR", &file)
+        .assert()
+        .failure()
+        .stderr(contains("notes.txt"));
 }
 
 #[test]
