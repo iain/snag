@@ -6,7 +6,7 @@ What we believe about this tool, and how we'd find out we're wrong. The name com
 
 1. **Small, local and low-stakes beats a shared tracker.** Big, confirmed work that everybody should see belongs in the project's issues. Small problems rot there, or never get written down. *Wrong if* the list becomes a pile nobody works through.
 2. **The list should know when something can be done.** Trackers manage tasks; this one follows pull requests, so nobody has to remember that #12 is merged. *Wrong if* we still correct statuses by hand after a `sync`.
-3. **The tool does the bookkeeping, people and agents do the judging.** What fits together, what's harmful and what to reject isn't decided here. *Wrong if* every session needs the same long instructions to use it.
+3. **The tool does the bookkeeping, people and agents do the judging.** What fits together, what's harmful and what to reject isn't decided here. *Wrong if* every session needs the same long instructions to use it. *Tested* in December 2026, with six sessions of one model in a tiny project: the three lines in the README were enough. What went wrong before that, such as skipping `sync`, was solved in the help of the commands. It doesn't show yet if topics stay useful in a big project.
 4. **Plain files outlive the tool.** Markdown you can open in any editor, and a git log of every change. Walking away costs nothing. *Wrong if* reading files gets slow, or edits by hand keep breaking them.
 5. **Several sessions will work at once.** Claiming is one step, so two can't start on the same snag. *Wrong if* it still happens.
 6. **A command line is enough for agents.** They run commands well, and people, scripts and tests use the same interface. *Wrong if* we want the list somewhere without a shell.

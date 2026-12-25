@@ -42,9 +42,9 @@ enum Command {
     List(ListArgs),
     /// Claim snags before working on them
     Take(TakeArgs),
-    /// Take snags off the list
+    /// Take snags off the list, such as one that's solved already; sync does it for merged ones
     Done(DoneArgs),
-    /// Update the list with what happened on GitHub
+    /// Update the list with what happened on GitHub; run it before choosing what to work on
     Sync {
         /// Only say what would change
         #[arg(short = 'n', long)]
@@ -56,7 +56,7 @@ enum Command {
 struct AddArgs {
     #[arg(value_parser = one_line)]
     title: String,
-    /// Snags that fit together share a topic
+    /// The part of the project it's about, such as "tab bar"; snags that fit together share one
     #[arg(short, long, value_parser = one_line)]
     topic: String,
     /// A file involved; can be given more than once
