@@ -232,11 +232,9 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
 }
 
 fn list_all(store: &Store, args: ListArgs) -> Result<()> {
-    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) = store
-        .read_all()?
-        .entries
-        .into_iter()
-        .partition(Entry::is_rejected);
+    let listing = store.read_all()?;
+    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) =
+        listing.entries.into_iter().partition(Entry::is_rejected);
     let mut hidden = 0;
     if args.all {
         entries.extend(rejected);
@@ -247,6 +245,9 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
 
     if args.json {
         print_json(store, &entries)?;
+        if listing.unreadable > 0 {
+            bail!("{} could not be read", listing.unreadable);
+        }
     } else {
         let mut parts = Vec::new();
         if !entries.is_empty() {
@@ -255,10 +256,11 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
         if hidden > 0 {
             parts.push(format!("{hidden} rejected, see --all"));
         }
-        if parts.is_empty() {
-            parts.push("Nothing on the list".to_string());
+        if !parts.is_empty() {
+            say(parts.join("\n\n"));
+        } else if listing.unreadable == 0 {
+            say("Nothing on the list");
         }
-        say(parts.join("\n\n"));
     }
     Ok(())
 }

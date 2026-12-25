@@ -62,7 +62,7 @@ snag done 4 --rejected "too rare, and it fails closed"
 snag -C ~/code/api list   # any command, for another repo
 ```
 
-In a git hook, use `-C` for another repo and not `cd`: git can point every command there to the hook's repo, whatever directory it runs in.
+In a git hook, use `-C` for another repo and not `cd`: git can point every command there to the hook's repo, whatever directory it runs in. A `SNAG_DIR` that is only meant for the current repo also counts for the other one, so leave it out: `env -u SNAG_DIR snag -C ~/code/api list`.
 
 A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
 
@@ -86,7 +86,12 @@ Agents find a lot of small problems along the way, and then either fix them in t
 ```markdown
 When you find a problem that doesn't belong in the current change, don't fix it.
 Run `snag list --all` to see if it's known or was rejected before, and otherwise
-add it with `snag add "<title>" --topic "<topic>" --file <path> --body "<details>"`.
+add it. Quote the EOT and keep backticks and $ out of the title, or the shell runs them:
+
+    snag add "<title>" --topic "<topic>" --file <path> --body - <<'EOT'
+    <details>
+    EOT
+
 When it's in another project, put it on that list: `snag -C <path of its repo> …`.
 
 When I ask you to work on snags, run `snag sync` first, then `snag take <numbers>`

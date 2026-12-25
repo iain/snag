@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anstyle::{AnsiColor, Style};
+use textwrap::{Options, WordSplitter};
 
 use crate::entry::{Entry, Status};
 
@@ -44,11 +45,10 @@ fn in_list(entry: &Entry, id_width: usize, width: Option<usize>) -> String {
     } else {
         (NUMBER, PLAIN)
     };
-    let id = entry.id.to_string();
-    let margin = " ".repeat(id_width - id.len() + 2);
+    let id = format!("{:>id_width$}", entry.id);
     let indent = id_width + 4;
     let title = format!(
-        "{margin}{}  {}",
+        "  {}  {}",
         paint(number_style, &id),
         paint_lines(title_style, &entry.title, indent, width)
     );
@@ -84,7 +84,11 @@ fn is_shelved(status: &Status) -> bool {
 fn paint_lines(style: Style, text: &str, indent: usize, width: Option<usize>) -> String {
     let lines = if let Some(width) = width {
         let room = width.saturating_sub(indent).max(MINIMAL_ROOM);
-        textwrap::wrap(text, room)
+        // So a branch name stays in one piece, also when it's too long.
+        let options = Options::new(room)
+            .word_splitter(WordSplitter::NoHyphenation)
+            .break_words(false);
+        textwrap::wrap(text, options)
     } else {
         vec![text.into()]
     };
@@ -145,5 +149,21 @@ tab bar
      parked: nobody
      drags them"
         );
+    }
+
+    #[test]
+    fn a_branch_name_is_not_broken_at_a_hyphen() {
+        let text = "+++\ntitle = 'Tabs'\ntopic = 'tab bar'\nstatus = 'waiting'\nwaiting-for = 'the branch fix/tab-order'\n+++";
+        let entry = Entry::parse(1, text).unwrap();
+
+        let list = topics(&[entry], Some(24));
+
+        let list = anstream::adapter::strip_str(&list).to_string();
+        assert!(list.contains("fix/tab-order"), "{list}");
+
+        let entry = Entry::parse(1, text).unwrap();
+        let too_narrow = topics(&[entry], Some(16));
+        let too_narrow = anstream::adapter::strip_str(&too_narrow).to_string();
+        assert!(too_narrow.contains("fix/tab-order"), "{too_narrow}");
     }
 }

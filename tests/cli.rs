@@ -71,6 +71,10 @@ impl Sandbox {
             .env_remove("SNAG_DIR")
             .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
+            .env_remove("LANGUAGE")
+            .env("LC_ALL", "C")
             .args(args);
         command
     }
@@ -135,6 +139,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// Turns <36> into the escape code for color 36.
+fn with_escape_codes(text: &str) -> String {
+    text.replace('<', "\u{1b}[").replace('>', "m")
 }
 
 fn add_worktree(repo: &Path, checkout: &str) {
@@ -204,8 +213,7 @@ fn colors_help_reading_but_only_when_asked_for_outside_a_terminal() {
   <2>2<0>  <2>Rare<0>
      <2>parked: later<0>
 ";
-    let expected = expected.replace('<', "\u{1b}[").replace('>', "m");
-    assert_eq!(colored, expected);
+    assert_eq!(colored, with_escape_codes(expected));
     assert_eq!(sandbox.run(&["list"]), plain);
     assert_eq!(sandbox.run(&["list", "--color=never"]), plain);
 }
@@ -218,8 +226,10 @@ fn one_snag_has_colors_too_but_not_in_its_text() {
     let colored = sandbox.run(&["list", "1", "--color=always"]);
 
     let expected = "<36>1<0>  <1>Tabs<0>\n<2>topic:<0> a\n<2>status:<0> open\n";
-    let expected = expected.replace('<', "\u{1b}[").replace('>', "m");
-    assert!(colored.starts_with(&expected), "{colored:?}");
+    assert!(
+        colored.starts_with(&with_escape_codes(expected)),
+        "{colored:?}"
+    );
     assert!(colored.ends_with("\n\n# Why\n"), "{colored:?}");
 }
 
@@ -411,6 +421,35 @@ fn a_file_broken_by_hand_does_not_hide_the_other_snags() {
         .success()
         .stdout(contains("Fine"))
         .stderr(contains("app/1.md"));
+}
+
+#[test]
+fn a_list_with_only_a_broken_file_does_not_look_empty() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    fs::write(sandbox.store().join("app/1.md"), "oops").unwrap();
+
+    sandbox
+        .snag(&["list"])
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(contains("1.md"));
+}
+
+#[test]
+fn scripts_can_tell_that_the_json_list_is_not_complete() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Broken", "--topic=a"]);
+    sandbox.run(&["add", "Fine", "--topic=a"]);
+    fs::write(sandbox.store().join("app/1.md"), "oops").unwrap();
+
+    sandbox
+        .snag(&["list", "--json"])
+        .assert()
+        .failure()
+        .stdout(contains("Fine"))
+        .stderr(contains("1 could not be read"));
 }
 
 #[test]
@@ -621,12 +660,11 @@ fn every_command_can_be_run_for_another_repo() {
     sandbox.run(&["take", "1", "-C", "../infra"]);
 
     assert_eq!(sandbox.run(&["list"]), "Nothing on the list\n");
-    let list = sandbox.snag_in(&other, &["list"]).output().unwrap().stdout;
-    let list = String::from_utf8(list).unwrap();
-    assert!(
-        list.contains("Slow DNS") && list.contains("fix/dns"),
-        "{list}"
-    );
+    sandbox
+        .snag_in(&other, &["list"])
+        .assert()
+        .success()
+        .stdout(contains("Slow DNS").and(contains("fix/dns")));
 }
 
 #[test]
@@ -710,7 +748,19 @@ fn outside_a_repo_there_is_no_list() {
         .snag_in(sandbox.dir.path(), &["list"])
         .assert()
         .failure()
-        .stderr(contains("not in a git repo"));
+        .stderr(contains("not a git repository"));
+}
+
+#[test]
+fn without_git_it_only_says_that() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .snag(&["list"])
+        .env("PATH", sandbox.dir.path().join("bin"))
+        .assert()
+        .failure()
+        .stderr("Error: git isn't installed\n");
 }
 
 #[test]
