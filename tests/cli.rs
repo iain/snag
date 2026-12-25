@@ -28,6 +28,14 @@ impl Sandbox {
         self.dir.path().join("app")
     }
 
+    /// Makes a repo next to "app", called "infra" and on branch fix/dns.
+    fn other_repo(&self) -> PathBuf {
+        let repo = self.dir.path().join("infra");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "fix/dns"]);
+        repo
+    }
+
     fn store(&self) -> PathBuf {
         self.dir.path().join("state/snag")
     }
@@ -618,9 +626,7 @@ fn all_worktrees_of_a_repo_share_its_list() {
 #[test]
 fn every_command_can_be_run_for_another_repo() {
     let sandbox = Sandbox::new();
-    let other = sandbox.dir.path().join("infra");
-    fs::create_dir(&other).unwrap();
-    git(&other, &["init", "-q", "-b", "fix/dns"]);
+    let other = sandbox.other_repo();
 
     sandbox.run(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"]);
     sandbox.run(&["take", "1", "-C", "../infra"]);
@@ -637,9 +643,7 @@ fn every_command_can_be_run_for_another_repo() {
 #[test]
 fn another_repo_can_be_given_in_a_git_hook() {
     let sandbox = Sandbox::new();
-    let infra = sandbox.dir.path().join("infra");
-    fs::create_dir(&infra).unwrap();
-    git(&infra, &["init", "-q", "-b", "fix/dns"]);
+    sandbox.other_repo();
 
     sandbox
         .snag(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"])
