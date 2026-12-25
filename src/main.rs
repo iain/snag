@@ -248,25 +248,29 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
     let mut hidden = 0;
     let mut unreadable = 0;
     for list in lists {
-        let listing = match list.read_all() {
-            Ok(listing) => listing,
-            // The other repos can still be shown.
-            Err(error) if args.all_repos => {
-                eprintln!("snag: {error:#}");
-                unreadable += 1;
-                continue;
+        match list.read_all() {
+            Ok(listing) => {
+                unreadable += listing.unreadable;
+                let mut entries = Vec::new();
+                for entry in listing.entries {
+                    if args.all || !entry.is_rejected() {
+                        entries.push(entry);
+                    } else {
+                        hidden += 1;
+                    }
+                }
+                if !entries.is_empty() {
+                    shown.push((list, entries));
+                }
             }
-            Err(error) => return Err(error),
-        };
-        unreadable += listing.unreadable;
-        let mut entries = listing.entries;
-        if !args.all {
-            let count = entries.len();
-            entries.retain(|entry| !entry.is_rejected());
-            hidden += count - entries.len();
-        }
-        if !entries.is_empty() {
-            shown.push((list, entries));
+            Err(error) => {
+                if args.all_repos {
+                    eprintln!("snag: {error:#}");
+                    unreadable += 1;
+                } else {
+                    return Err(error);
+                }
+            }
         }
     }
 
@@ -276,14 +280,7 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
             bail!("{unreadable} could not be read");
         }
     } else {
-        let mut parts = Vec::new();
-        for (list, entries) in &shown {
-            if args.all_repos {
-                parts.push(show::repo(&list.repo, entries, terminal_width()));
-            } else {
-                parts.push(show::topics(entries, terminal_width()));
-            }
-        }
+        let mut parts = in_text(&shown, args.all_repos);
         if hidden > 0 {
             parts.push(format!("{hidden} rejected, see --all"));
         }
@@ -294,6 +291,19 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn in_text(lists: &[(&List, Vec<Entry>)], with_repo: bool) -> Vec<String> {
+    let width = terminal_width();
+    let mut parts = Vec::new();
+    for (list, entries) in lists {
+        if with_repo {
+            parts.push(show::repo(&list.repo, entries, width));
+        } else {
+            parts.push(show::topics(entries, width));
+        }
+    }
+    parts
 }
 
 fn print_json(lists: &[(&List, Vec<Entry>)]) -> Result<()> {
