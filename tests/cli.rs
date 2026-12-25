@@ -72,18 +72,18 @@ impl Sandbox {
     }
 
     /// GitHub has this one PR, for any number or branch asked for, and we're
-    /// logged in as "me".
+    /// logged in as "me". It's on a host of its own, which `gh api` ignores.
     fn github_has(&self, pull_request: &str) {
-        let state = if pull_request.contains("OPEN") {
-            "open"
+        let mine = if pull_request.contains("\"me\"") {
+            pull_request
         } else {
-            "closed"
+            ""
         };
         self.gh(&format!(
-            "case \"$1 $2\" in
-                'api user') echo me ;;
-                'api '*) echo {state} ;;
-                'pr list') echo '[{pull_request}]' ;;
+            "case \"$*\" in
+                api*) echo 'asked github.com' >&2; exit 1 ;;
+                'pr list'*'--author @me'*) echo '[{mine}]' ;;
+                'pr list'*) echo '[{pull_request}]' ;;
                 *) echo '{pull_request}' ;;
             esac"
         ));
@@ -779,17 +779,6 @@ fn sync_follows_your_own_pr_from_a_fork() {
 }
 
 #[test]
-fn sync_opens_a_snag_when_the_issue_it_waits_for_is_closed() {
-    let sandbox = Sandbox::new();
-    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#40"]);
-    sandbox.gh("if [ \"$1\" = api ]; then echo closed; else echo 'not a PR' >&2; exit 1; fi");
-
-    sandbox.run(&["sync"]);
-
-    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
-}
-
-#[test]
 fn adding_says_when_sync_cannot_follow_what_a_snag_waits_for() {
     let sandbox = Sandbox::new();
 
@@ -824,4 +813,104 @@ fn a_command_finishes_its_work_when_nobody_reads_its_output() {
 
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(sandbox.run(&["list"]), "a\n  1  First\n  2  Second\n");
+}
+
+#[test]
+fn a_snag_that_is_not_in_the_history_yet_is_not_removed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "First", "--topic=a"]);
+    fs::write(sandbox.store().join(".git/index.lock"), "").unwrap();
+    sandbox.run(&["add", "Second", "--topic=a"]);
+
+    sandbox
+        .snag(&["done", "2"])
+        .assert()
+        .failure()
+        .stderr(contains("could not save the history"));
+
+    assert!(sandbox.run(&["list"]).contains("Second"));
+}
+
+#[test]
+fn a_command_that_fails_does_not_claim_the_list() {
+    let sandbox = Sandbox::new();
+    let other = sandbox.dir.path().join("elsewhere/app");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+
+    sandbox.snag_in(&other, &["done", "1"]).assert().failure();
+
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+}
+
+#[test]
+fn a_submodule_has_one_list_in_all_worktrees_of_its_project() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    for (git_dir, checkout) in [
+        ("app/.git/modules/lib", "app/lib"),
+        ("app/.git/worktrees/other/modules/lib", "other/lib"),
+    ] {
+        fs::create_dir_all(root.join(git_dir).parent().unwrap()).unwrap();
+        fs::create_dir_all(root.join(checkout)).unwrap();
+        let separate = format!("--separate-git-dir={git_dir}");
+        git(root, &["init", "-q", &separate, checkout]);
+    }
+    sandbox
+        .snag_in(&root.join("app/lib"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    sandbox
+        .snag_in(&root.join("other/lib"), &["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"));
+}
+
+#[test]
+fn a_submodule_can_have_a_name_that_starts_with_a_dot() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    fs::create_dir_all(root.join("app/.git/modules")).unwrap();
+    git(
+        root,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir=app/.git/modules/.vim",
+            "app/vim",
+        ],
+    );
+
+    sandbox
+        .snag_in(&root.join("app/vim"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    assert!(sandbox.store().join(".vim/1.md").exists());
+}
+
+#[test]
+fn a_field_added_by_hand_does_not_change_the_json() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let before = sandbox.run(&["list", "--json"]);
+    let file = sandbox.store().join("app/1.md");
+    let text = fs::read_to_string(&file).unwrap();
+    let fields = "+++\nid = \"LIN-12\"\nchecked = 2026-12-25\n";
+    fs::write(&file, text.replacen("+++\n", fields, 1)).unwrap();
+
+    assert_eq!(sandbox.run(&["list", "--json"]), before);
+}
+
+#[test]
+fn sync_opens_a_snag_when_the_issue_it_waits_for_is_closed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#40"]);
+    sandbox.gh("if [ \"$1\" = issue ]; then echo '{\"state\":\"CLOSED\"}'; else echo 'not a PR' >&2; exit 1; fi");
+
+    sandbox.run(&["sync"]);
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
 }

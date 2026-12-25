@@ -72,25 +72,17 @@ impl Store {
         let lock = File::create(self.history.root.join(".lock"))?;
         lock.lock()?;
         self.check_owner()?;
-        self.save("edit by hand");
-        let change = Change {
+        // What a change replaces or removes has to be in the history first.
+        self.save("edit by hand")?;
+        Ok(Change {
             store: self,
             _lock: lock,
-        };
-        change.replace(
-            &self.dir.join(OWNER),
-            &format!("{}\n", self.git_dir.display()),
-        )?;
-        Ok(change)
+        })
     }
 
-    /// Only warns when it fails, as the change itself is made. The next one
-    /// that works saves this one too.
-    fn save(&self, message: &str) {
-        let message = format!("{}: {message}", self.repo);
-        if let Err(error) = self.history.save(&self.repo, &message) {
-            eprintln!("snag: {error:#}");
-        }
+    fn save(&self, message: &str) -> Result<()> {
+        self.history
+            .save(&self.repo, &format!("{}: {message}", self.repo))
     }
 
     /// Warns about files it can't read, rather than hiding the others.
@@ -174,7 +166,15 @@ impl Change<'_> {
     }
 
     pub fn write(&self, entry: &Entry) -> Result<()> {
+        self.claim_list()?;
         self.replace(&self.store.path_of(entry.id), &entry.render()?)
+    }
+
+    /// Only when there's something to change, so a mistake in the wrong repo
+    /// doesn't keep the right one out.
+    fn claim_list(&self) -> Result<()> {
+        let owner = format!("{}\n", self.store.git_dir.display());
+        self.replace(&self.store.dir.join(OWNER), &owner)
     }
 
     /// In one step, so nobody reads half a file, or is left with one after a
@@ -187,17 +187,23 @@ impl Change<'_> {
     }
 
     pub fn remove(&self, id: u32) -> Result<()> {
+        self.claim_list()?;
         fs::remove_file(self.store.path_of(id))?;
         Ok(())
     }
 
     /// Saves the change in the history, and lets the next process have its turn.
+    /// Only warns when that fails, as the change itself is made. The next one
+    /// saves it first.
     pub fn commit<'e>(self, action: &str, entries: impl IntoIterator<Item = &'e Entry>) {
         let names: Vec<String> = entries
             .into_iter()
             .map(|entry| format!("{}, {}", entry.id, entry.title))
             .collect();
-        self.store.save(&format!("{action} {}", names.join("; ")));
+        let message = format!("{action} {}", names.join("; "));
+        if let Err(error) = self.store.save(&message) {
+            eprintln!("snag: {error:#}");
+        }
     }
 }
 

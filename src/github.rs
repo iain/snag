@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::process::run;
 
-const FIELDS: &str = "number,state,mergedAt,closedAt,isCrossRepository,author";
+const FIELDS: &str = "number,state,mergedAt,closedAt,isCrossRepository";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,12 +17,11 @@ pub struct PullRequest {
     merged_at: Option<Timestamp>,
     closed_at: Option<Timestamp>,
     is_cross_repository: bool,
-    author: Author,
 }
 
 #[derive(Debug, Deserialize)]
-struct Author {
-    login: String,
+struct Issue {
+    state: State,
 }
 
 impl PullRequest {
@@ -60,11 +59,11 @@ impl GitHub {
 
     /// Whether an issue or a PR is still open. To GitHub, a PR is an issue too.
     pub fn is_open(&mut self, number: u64) -> Result<bool> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/{number}");
-        let state = self
-            .ask(&["api", &path, "--jq", ".state"])
+        let answer = self
+            .ask(&["issue", "view", &number.to_string(), "--json", "state"])
             .with_context(|| format!("could not look up #{number}"))?;
-        Ok(state == "open")
+        let issue: Issue = serde_json::from_str(&answer)?;
+        Ok(issue.state == State::Open)
     }
 
     /// Every PR from this branch, also those merged or closed. Not somebody
@@ -74,23 +73,24 @@ impl GitHub {
             // gh would answer with the PRs of every branch.
             bail!("it has no branch");
         }
-        let answer = self
-            .ask(&[
-                "pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json",
-                FIELDS,
-            ])
-            .with_context(|| format!("could not look up the PR of {branch}"))?;
-        let mut pull_requests: Vec<PullRequest> = serde_json::from_str(&answer)?;
+        let mut pull_requests = self.list(branch, &[])?;
         if pull_requests.iter().any(|pr| pr.is_cross_repository) {
-            let me = self.login()?;
-            pull_requests.retain(|pr| !pr.is_cross_repository || pr.author.login == me);
+            pull_requests.retain(|pr| !pr.is_cross_repository);
+            let mut from_my_fork = self.list(branch, &["--author", "@me"])?;
+            from_my_fork.retain(|pr| pr.is_cross_repository);
+            pull_requests.extend(from_my_fork);
         }
         Ok(pull_requests)
     }
 
-    fn login(&mut self) -> Result<String> {
-        self.ask(&["api", "user", "--jq", ".login"])
-            .context("could not look up who is logged in")
+    fn list(&mut self, branch: &str, filter: &[&str]) -> Result<Vec<PullRequest>> {
+        let mut args = vec!["pr", "list", "--head", branch, "--state=all", "--limit=100"];
+        args.extend(["--json", FIELDS]);
+        args.extend(filter);
+        let answer = self
+            .ask(&args)
+            .with_context(|| format!("could not look up the PR of {branch}"))?;
+        Ok(serde_json::from_str(&answer)?)
     }
 
     fn ask(&mut self, args: &[&str]) -> Result<String> {

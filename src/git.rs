@@ -10,14 +10,26 @@ use crate::process::run;
 pub fn git_dir() -> Result<PathBuf> {
     let path = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .context("not in a git repo")?;
-    Ok(PathBuf::from(path))
+    Ok(PathBuf::from(shared_by_worktrees(&path)))
+}
+
+/// Git gives a submodule another directory in each worktree of its project:
+/// .git/worktrees/<name>/modules/lib instead of .git/modules/lib.
+fn shared_by_worktrees(git_dir: &str) -> String {
+    if let Some((project, rest)) = git_dir.split_once("/.git/worktrees/")
+        && let Some((_, submodule)) = rest.split_once("/modules/")
+    {
+        format!("{project}/.git/modules/{submodule}")
+    } else {
+        git_dir.to_string()
+    }
 }
 
 /// The name of the directory that holds .git, or .bare as some people call it.
 /// Submodules and bare repos have a git directory with a name of its own.
 pub fn repo_name(git_dir: &Path) -> Result<String> {
     let own_name = file_name(git_dir)?;
-    if own_name.starts_with('.') {
+    if own_name == ".git" || own_name == ".bare" {
         let parent = git_dir.parent().context("the repo has no directory")?;
         file_name(parent)
     } else {

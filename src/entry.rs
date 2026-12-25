@@ -39,8 +39,8 @@ pub struct Entry {
     pub found: Option<String>,
     #[serde(skip)]
     pub body: String,
-    /// Fields added by hand, which are kept.
-    #[serde(flatten, skip_deserializing)]
+    /// Fields added by hand, which are kept in the file.
+    #[serde(skip)]
     pub extra: Table,
 }
 
@@ -113,7 +113,7 @@ impl Entry {
     }
 
     pub fn render(&self) -> Result<String> {
-        let fields = toml::to_string(self)?;
+        let fields = toml::to_string(self)? + &toml::to_string(&self.extra)?;
         Ok(format!("{FENCE}\n{fields}{FENCE}\n\n{}\n", self.body))
     }
 }
