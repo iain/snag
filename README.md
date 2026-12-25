@@ -2,18 +2,38 @@
 
 A small, local list of problems you find while working on something else.
 
-In British building work, a snag list holds the small defects found in a nearly finished house, to be fixed before handover. `snag` keeps one for each of your repos: outside the repo, shared by its worktrees, and safe to use from several terminals and coding agents at once. It knows about pull requests, so the list keeps itself up to date.
+You're fixing one thing and notice three others. They don't belong in this pull request, they're too small for the issue tracker, and by tomorrow you've forgotten them. Put them on the list and carry on:
 
-Why it works this way, and what it leaves out on purpose, is in [BETS.md](BETS.md).
+```console
+$ snag add "Error names the wrong file" --topic sync
+4
+
+$ snag list
+settings
+  5  Rename the old config key  (waiting for 2027-01-31)
+sync
+  3  Retry gives up after one timeout  (waiting for #12)
+  4  Error names the wrong file
+tab bar
+  1  Tabs forget their order  (in progress on fix/tab-order)
+  2  Closing the last tab leaves an empty window  (in progress on fix/tab-order)
+```
+
+- **It keeps itself up to date.** `snag sync` looks at your pull requests on GitHub: a merged fix leaves the list, and what waited for #12 opens when that's merged.
+- **Several sessions can share it.** All worktrees of a repo have one list, and two terminals or coding agents can't claim the same snag.
+- **It stays out of the way.** The list is on your computer and not in the repo, as Markdown files with a git history of their own.
+
+In British building work, a snag list holds the small defects found in a nearly finished house, to be fixed before handover.
 
 ## Install
 
+With Rust 1.89 or newer:
+
 ```bash
-mise install
-mise run install   # cargo install
+cargo install --locked --git https://github.com/iain/snag
 ```
 
-`snag sync` needs [`gh`](https://cli.github.com), logged in.
+It runs on macOS and Linux. `snag sync` needs [`gh`](https://cli.github.com), logged in.
 
 ## Use
 
@@ -46,6 +66,20 @@ A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
 | `rejected` | Not ever, with the reason, so it isn't argued again | |
 
 `snag take` only takes open ones.
+
+## With coding agents
+
+Agents find a lot of small problems along the way, and then either fix them in the wrong pull request or only mention them. To have them use the list, put something like this in your own `~/.claude/CLAUDE.md`, or the `AGENTS.md` your agent reads:
+
+```markdown
+When you find a problem that doesn't belong in the current change, don't fix it.
+Run `snag list --all` to see if it's known or was rejected before, and otherwise
+add it with `snag add "<title>" --topic "<topic>" --file <path> --body "<details>"`.
+
+When I ask you to work on snags, run `snag sync` first, then `snag take <numbers>`
+on the branch for the fix. If that fails, it says why: leave a snag alone when another session has it.
+The list is private, so don't mention it in commits, pull requests or issues.
+```
 
 ## The files
 
@@ -80,9 +114,19 @@ Then set its `status` to `open`, or the next `snag sync` sees the merged PR and 
 
 ## Develop
 
+With [mise](https://mise.jdx.dev):
+
 ```bash
+mise install
 mise run test
 mise run lint
+mise run install   # build this version and install it
 ```
 
 The tests run the real binary in a sandbox with a fake `gh`, so they never touch your list or GitHub.
+
+Before you build a feature, read [BETS.md](BETS.md): it says what `snag` leaves out on purpose, and what would change that.
+
+## License
+
+[MIT](LICENSE)

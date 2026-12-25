@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "A small, local list of problems found while working on something else"
+license = "MIT"
+repository = "https://github.com/iain/snag"
 publish = false
 
 [dependencies]
