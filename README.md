@@ -121,7 +121,7 @@ git checkout <commit before it was removed> -- app/3.md
 
 Then set its `status` to `open`, or the next `snag sync` sees the merged PR and removes it again.
 
-`<repo>` is the name of the main checkout's directory. The list belongs to the first repo that uses the name, also after you move it. For another repo with the same name, set `SNAG_DIR` to keep its list elsewhere.
+`<repo>` is the name of the main checkout's directory. The list belongs to the first repo that uses the name, also after you move it. For another repo with the same name, set `SNAG_DIR` to keep its list elsewhere. `snag list --all-repos` only shows the lists in one place, so not that one.
 
 ## Develop
 

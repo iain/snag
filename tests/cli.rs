@@ -118,6 +118,11 @@ impl Sandbox {
     }
 }
 
+/// Puts a link to itself there, which nobody can read, not even root.
+fn unreadable(path: &Path) {
+    symlink(path, path).unwrap();
+}
+
 /// Set when the tests run from a git hook, and they'd lead to the real repo.
 fn git_variables() -> impl Iterator<Item = String> {
     std::env::vars()
@@ -748,21 +753,54 @@ fn the_json_list_says_which_repo_a_snag_is_from() {
 fn a_list_that_cannot_be_read_does_not_hide_the_other_repos() {
     let sandbox = Sandbox::new();
     sandbox.other_repo();
-    sandbox.run(&["add", "Tabs", "--topic=a"]);
     sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
-    let locked = sandbox.store().join("app");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    unreadable(&sandbox.store().join("app"));
 
-    let text = sandbox.snag(&["list", "--all-repos"]).assert();
-    let json = sandbox.snag(&["list", "--all-repos", "--json"]).assert();
-
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-    text.success()
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .assert()
+        .success()
         .stdout("infra\n  b\n    1  DNS\n")
         .stderr(contains("state/snag/app"));
-    json.failure()
+    sandbox
+        .snag(&["list", "--all-repos", "--json"])
+        .assert()
+        .failure()
         .stdout(contains("DNS"))
         .stderr(contains("1 could not be read"));
+}
+
+#[test]
+fn a_snag_that_cannot_be_reached_is_not_taken_for_a_finished_one() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    unreadable(&sandbox.store().join("app/2.md"));
+
+    sandbox
+        .snag(&["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"))
+        .stderr(contains("app/2.md"));
+    sandbox
+        .snag(&["list", "2"])
+        .assert()
+        .failure()
+        .stderr(contains("app/2.md"));
+}
+
+#[test]
+fn a_directory_with_lists_that_cannot_be_read_is_named() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.repo().join("notes.txt");
+    fs::write(&file, "").unwrap();
+
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .env("SNAG_DIR", &file)
+        .assert()
+        .failure()
+        .stderr(contains("notes.txt"));
 }
 
 #[test]

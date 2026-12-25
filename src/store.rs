@@ -95,18 +95,20 @@ impl List {
     /// The lists of all repos, by name.
     pub fn all() -> Result<Vec<Self>> {
         let root = root()?;
-        if !root.exists() {
+        if is_missing(&root) {
             return Ok(Vec::new());
         }
         let mut lists = Vec::new();
-        for file in fs::read_dir(root)? {
-            let dir = file?.path();
-            let repo = dir.file_name().unwrap_or_default().to_string_lossy();
-            // The history is next to the lists.
-            if dir.is_dir() && repo != ".git" {
+        let files =
+            fs::read_dir(&root).with_context(|| format!("could not read {}", root.display()))?;
+        for file in files {
+            let file = file?;
+            let repo = file.file_name().to_string_lossy().into_owned();
+            // The history and its lock are next to the lists.
+            if repo != ".git" && !file.file_type()?.is_file() {
                 lists.push(Self {
-                    repo: repo.into_owned(),
-                    dir,
+                    repo,
+                    dir: file.path(),
                 });
             }
         }
@@ -123,7 +125,7 @@ impl List {
             match read(id, &path) {
                 Ok(entry) => entries.push(entry),
                 // Another session just finished it.
-                Err(_) if !path.exists() => {}
+                Err(_) if is_missing(&path) => {}
                 Err(error) => {
                     eprintln!("snag: {error:#}");
                     unreadable += 1;
@@ -138,7 +140,7 @@ impl List {
 
     /// The numbers of the files, lowest first.
     fn ids(&self) -> Result<Vec<u32>> {
-        if !self.dir.exists() {
+        if is_missing(&self.dir) {
             return Ok(Vec::new());
         }
         let mut ids = Vec::new();
@@ -155,7 +157,7 @@ impl List {
 
     pub fn entry(&self, id: u32) -> Result<Entry> {
         let path = self.path_of(id);
-        if !path.exists() {
+        if is_missing(&path) {
             bail!("there is no snag {id}");
         }
         read(id, &path)
@@ -236,6 +238,11 @@ impl Change<'_> {
             eprintln!("snag: {error:#}");
         }
     }
+}
+
+/// Not when we can't tell, for example without permission to look.
+fn is_missing(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
 }
 
 fn read(id: u32, path: &Path) -> Result<Entry> {
