@@ -661,11 +661,12 @@ fn sync_asks_github_about_the_other_repo_whatever_the_environment_says() {
     let sandbox = Sandbox::new();
     let hooked = sandbox.other_repo();
     sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
-    sandbox.gh(r#"test -z "$GIT_DIR$GH_REPO" && echo '{"state":"CLOSED"}'"#);
+    sandbox.gh(r#"test -z "$GIT_DIR$GIT_CONFIG$GH_REPO" && echo '{"state":"CLOSED"}'"#);
 
     sandbox
         .snag_in(sandbox.dir.path(), &["-C", "app", "sync"])
         .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_CONFIG", hooked.join(".git/config"))
         .env("GH_REPO", "me/infra")
         .assert()
         .success();

@@ -14,7 +14,7 @@ pub fn forget_current_repo() -> Result<()> {
     let point_to_a_repo = git_variables
         .lines()
         // The user's own settings, such as which directories are safe.
-        .filter(|name| !name.starts_with("GIT_CONFIG"))
+        .filter(|name| !name.starts_with("GIT_CONFIG_"))
         .chain(["GH_REPO"]);
     for name in point_to_a_repo {
         // SAFETY: no other thread can be reading the environment.
