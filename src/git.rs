@@ -32,7 +32,7 @@ pub fn git_dir() -> Result<PathBuf> {
 
 /// Git gives a submodule another directory in each worktree of its project:
 /// .git/worktrees/<name>/modules/lib instead of .git/modules/lib.
-fn shared_by_worktrees(git_dir: &Path) -> PathBuf {
+pub fn shared_by_worktrees(git_dir: &Path) -> PathBuf {
     for (parent, submodule) in parents_of_submodule(git_dir) {
         if is_worktree(parent)
             && let Some(project) = parent.ancestors().nth(2)
@@ -51,6 +51,7 @@ fn parents_of_submodule(git_dir: &Path) -> Vec<(&Path, &Path)> {
     for parent in git_dir.ancestors().skip(1) {
         if let Ok(submodule) = git_dir.strip_prefix(parent)
             && submodule.starts_with("modules")
+            && !submodule.ends_with(".git")
             && (is_repo(parent) || is_worktree(parent))
         {
             parents.push((parent, submodule));
@@ -60,11 +61,11 @@ fn parents_of_submodule(git_dir: &Path) -> Vec<(&Path, &Path)> {
 }
 
 fn is_repo(git_dir: &Path) -> bool {
-    git_dir.join("HEAD").is_file() && git_dir.join("objects").is_dir()
+    git_dir.join("objects").is_dir()
 }
 
 fn is_worktree(git_dir: &Path) -> bool {
-    git_dir.join("HEAD").is_file() && git_dir.join("commondir").is_file()
+    git_dir.join("commondir").is_file()
 }
 
 /// Whether the repo is still where it was. The shared directory of a submodule

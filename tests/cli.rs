@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 
@@ -1079,6 +1079,10 @@ fn worktrees_share_the_list_of_a_submodule_whatever_the_git_directory_is_called(
     git(root, &["init", "-q", "--bare", "project/.bare"]);
     for worktree in ["one", "two"] {
         add_worktree(&root.join("project/.bare"), &format!("../{worktree}"));
+        // Like git does with core.preferSymlinkRefs.
+        let head = root.join(format!("project/.bare/worktrees/{worktree}/HEAD"));
+        fs::remove_file(&head).unwrap();
+        symlink(format!("refs/heads/{worktree}"), head).unwrap();
         sandbox.submodule(
             &format!("project/.bare/worktrees/{worktree}/modules/.vim"),
             &format!("project/{worktree}/vim"),
@@ -1095,6 +1099,15 @@ fn worktrees_share_the_list_of_a_submodule_whatever_the_git_directory_is_called(
         .success()
         .stdout(contains("Tabs"));
     assert!(sandbox.store().join(".vim/1.md").exists());
+
+    // Older versions stored the directory of the worktree.
+    let owner = root.join("project/.bare/worktrees/one/modules/.vim");
+    let owner = owner.canonicalize().unwrap();
+    fs::write(sandbox.store().join(".vim/repo"), owner.to_str().unwrap()).unwrap();
+    sandbox
+        .snag_in(&root.join("project/one/vim"), &["list"])
+        .assert()
+        .success();
 }
 
 #[test]
@@ -1120,8 +1133,8 @@ fn a_submodule_that_is_only_in_a_worktree_keeps_its_list_to_itself() {
 fn a_repo_in_a_directory_called_modules_is_not_a_submodule() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
+    git(root, &["init", "-q", "--bare", "project"]);
     git(root, &["init", "-q", "project/modules/tabs"]);
-    fs::write(root.join("project/HEAD"), "not from git").unwrap();
 
     sandbox
         .snag_in(
