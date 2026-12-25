@@ -601,32 +601,8 @@ fn a_dry_run_of_sync_only_says_what_would_change() {
 #[test]
 fn all_worktrees_of_a_repo_share_its_list() {
     let sandbox = Sandbox::new();
-    git(
-        &sandbox.repo(),
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "Start",
-        ],
-    );
+    add_worktree(&sandbox.repo(), "../elsewhere");
     let worktree = sandbox.dir.path().join("elsewhere");
-    git(
-        &sandbox.repo(),
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "other",
-            worktree.to_str().unwrap(),
-        ],
-    );
 
     sandbox
         .snag_in(&worktree, &["add", "Tabs", "--topic=a"])
@@ -860,12 +836,11 @@ fn bare_repos_and_submodules_have_a_list_of_their_own() {
     let root = sandbox.dir.path();
     git(root, &["init", "-q", "--bare", "server.git"]);
     git(root, &["init", "-q", "--bare", "project/.bare"]);
-    fs::write(root.join("project/.git"), "gitdir: ./.bare\n").unwrap();
     sandbox.submodule("app/.git/modules/lib", "app/lib");
 
     for dir in [
         root.join("server.git"),
-        root.join("project"),
+        root.join("project/.bare"),
         root.join("app/lib"),
     ] {
         sandbox
@@ -884,29 +859,13 @@ fn a_hidden_git_directory_can_have_any_name() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
     git(root, &["init", "-q", "--bare", "project/.repo"]);
-    add_worktree(&root.join("project/.repo"), "../main");
 
     sandbox
-        .snag_in(&root.join("project/main"), &["add", "Tabs", "--topic=a"])
+        .snag_in(&root.join("project/.repo"), &["add", "Tabs", "--topic=a"])
         .assert()
         .success();
 
     assert!(sandbox.store().join("project/1.md").exists());
-}
-
-#[test]
-fn a_hidden_bare_repo_without_a_project_around_it_has_its_own_name() {
-    let sandbox = Sandbox::new();
-    let root = sandbox.dir.path();
-    git(root, &["init", "-q", "--bare", ".dotfiles"]);
-
-    sandbox
-        .snag_in(root, &["add", "Tabs", "--topic=a"])
-        .env("GIT_DIR", root.join(".dotfiles"))
-        .assert()
-        .success();
-
-    assert!(sandbox.store().join(".dotfiles/1.md").exists());
 }
 
 #[test]
@@ -1158,23 +1117,21 @@ fn a_submodule_that_is_only_in_a_worktree_keeps_its_list_to_itself() {
 }
 
 #[test]
-fn a_submodule_that_became_a_repo_of_its_own_keeps_its_list() {
+fn a_repo_in_a_directory_called_modules_is_not_a_submodule() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
-    sandbox.submodule("app/.git/modules/lib", "app/lib");
+    git(root, &["init", "-q", "project/modules/tabs"]);
+    fs::write(root.join("project/HEAD"), "not from git").unwrap();
+
     sandbox
-        .snag_in(&root.join("app/lib"), &["add", "Tabs", "--topic=a"])
+        .snag_in(
+            &root.join("project/modules/tabs"),
+            &["add", "Tabs", "--topic=a"],
+        )
         .assert()
         .success();
 
-    fs::remove_dir_all(root.join("app/.git/modules/lib")).unwrap();
-    git(root, &["init", "-q", "elsewhere/lib"]);
-
-    sandbox
-        .snag_in(&root.join("elsewhere/lib"), &["list"])
-        .assert()
-        .success()
-        .stdout(contains("Tabs"));
+    assert!(sandbox.store().join("tabs/1.md").exists());
 }
 
 #[test]

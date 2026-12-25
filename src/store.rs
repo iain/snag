@@ -56,7 +56,7 @@ impl Store {
         let file = self.dir.join(OWNER);
         if file.exists() {
             let owner = PathBuf::from(fs::read_to_string(file)?.trim_end());
-            if repo_exists(&owner) && owner != self.git_dir {
+            if owner != self.git_dir && repo_exists(&owner) {
                 bail!(
                     "the list \"{}\" belongs to {}: set SNAG_DIR to keep another one for this repo",
                     self.repo,
