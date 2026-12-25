@@ -53,6 +53,7 @@ EOT
 snag list                 # by topic, with what holds each one up
 snag list 1               # everything about one
 snag list --all --json    # with the rejected ones, for scripts
+snag list --rejected      # only the rejected ones, with the reason
 
 snag take 1 3             # claim them for the current branch: all or none
 snag sync                 # catch up with GitHub; -n only says what would change

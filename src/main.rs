@@ -113,11 +113,26 @@ struct ListArgs {
     /// Include the rejected ones
     #[arg(short, long)]
     all: bool,
+    /// Show only the rejected ones, with the reason
+    #[arg(long, conflicts_with_all = ["id", "all"])]
+    rejected: bool,
     /// Show the lists of all repos, from any directory
     #[arg(long, conflicts_with = "id")]
     all_repos: bool,
     #[arg(long)]
     json: bool,
+}
+
+impl ListArgs {
+    fn shows(&self, entry: &Entry) -> bool {
+        if self.all {
+            true
+        } else if self.rejected {
+            entry.is_rejected()
+        } else {
+            !entry.is_rejected()
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -253,9 +268,9 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
                 unreadable += listing.unreadable;
                 let mut entries = Vec::new();
                 for entry in listing.entries {
-                    if args.all || !entry.is_rejected() {
+                    if args.shows(&entry) {
                         entries.push(entry);
-                    } else {
+                    } else if entry.is_rejected() {
                         hidden += 1;
                     }
                 }
@@ -287,7 +302,11 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
         if !parts.is_empty() {
             say(parts.join("\n\n"));
         } else if unreadable == 0 {
-            say("Nothing on the list");
+            if args.rejected {
+                say("Nothing rejected");
+            } else {
+                say("Nothing on the list");
+            }
         }
     }
     Ok(())
