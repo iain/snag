@@ -86,7 +86,7 @@ Agents find a lot of small problems along the way, and then either fix them in t
 ```markdown
 When you find a problem that doesn't belong in the current change, don't fix it.
 Run `snag list --all` to see if it's known or was rejected before, and otherwise
-add it. Quote the EOT, or the shell runs what is between backticks:
+add it. Quote the EOT and keep backticks and $ out of the title, or the shell runs them:
 
     snag add "<title>" --topic "<topic>" --file <path> --body - <<'EOT'
     <details>

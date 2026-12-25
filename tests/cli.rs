@@ -71,6 +71,10 @@ impl Sandbox {
             .env_remove("SNAG_DIR")
             .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
+            .env_remove("LANGUAGE")
+            .env("LC_ALL", "C")
             .args(args);
         command
     }
@@ -431,6 +435,21 @@ fn a_list_with_only_a_broken_file_does_not_look_empty() {
         .success()
         .stdout("")
         .stderr(contains("1.md"));
+}
+
+#[test]
+fn scripts_can_tell_that_the_json_list_is_not_complete() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Broken", "--topic=a"]);
+    sandbox.run(&["add", "Fine", "--topic=a"]);
+    fs::write(sandbox.store().join("app/1.md"), "oops").unwrap();
+
+    sandbox
+        .snag(&["list", "--json"])
+        .assert()
+        .failure()
+        .stdout(contains("Fine"))
+        .stderr(contains("1 could not be read"));
 }
 
 #[test]

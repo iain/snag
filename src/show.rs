@@ -84,8 +84,10 @@ fn is_shelved(status: &Status) -> bool {
 fn paint_lines(style: Style, text: &str, indent: usize, width: Option<usize>) -> String {
     let lines = if let Some(width) = width {
         let room = width.saturating_sub(indent).max(MINIMAL_ROOM);
-        // So a branch name stays in one piece.
-        let options = Options::new(room).word_splitter(WordSplitter::NoHyphenation);
+        // So a branch name stays in one piece, also when it's too long.
+        let options = Options::new(room)
+            .word_splitter(WordSplitter::NoHyphenation)
+            .break_words(false);
         textwrap::wrap(text, options)
     } else {
         vec![text.into()]
@@ -158,5 +160,10 @@ tab bar
 
         let list = anstream::adapter::strip_str(&list).to_string();
         assert!(list.contains("fix/tab-order"), "{list}");
+
+        let entry = Entry::parse(1, text).unwrap();
+        let too_narrow = topics(&[entry], Some(16));
+        let too_narrow = anstream::adapter::strip_str(&too_narrow).to_string();
+        assert!(too_narrow.contains("fix/tab-order"), "{too_narrow}");
     }
 }

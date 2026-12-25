@@ -245,6 +245,9 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
 
     if args.json {
         print_json(store, &entries)?;
+        if listing.unreadable > 0 {
+            bail!("{} could not be read", listing.unreadable);
+        }
     } else {
         let mut parts = Vec::new();
         if !entries.is_empty() {
