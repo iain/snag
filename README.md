@@ -58,6 +58,8 @@ snag take 1 3             # claim them for the current branch: all or none
 snag sync                 # catch up with GitHub; -n only says what would change
 snag done 3               # off the list
 snag done 4 --rejected "too rare, and it fails closed"
+
+snag -C ~/code/api list   # any command, for another repo
 ```
 
 A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
@@ -83,6 +85,7 @@ Agents find a lot of small problems along the way, and then either fix them in t
 When you find a problem that doesn't belong in the current change, don't fix it.
 Run `snag list --all` to see if it's known or was rejected before, and otherwise
 add it with `snag add "<title>" --topic "<topic>" --file <path> --body "<details>"`.
+When it's in another project, put it on that list: `snag -C <path of its repo> …`.
 
 When I ask you to work on snags, run `snag sync` first, then `snag take <numbers>`
 on the branch for the fix. If that fails, it says why: leave a snag alone when another session has it.

@@ -616,6 +616,36 @@ fn all_worktrees_of_a_repo_share_its_list() {
 }
 
 #[test]
+fn every_command_can_be_run_for_another_repo() {
+    let sandbox = Sandbox::new();
+    let other = sandbox.dir.path().join("infra");
+    fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "fix/dns"]);
+
+    sandbox.run(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"]);
+    sandbox.run(&["take", "1", "-C", "../infra"]);
+
+    assert_eq!(sandbox.run(&["list"]), "Nothing on the list\n");
+    let list = sandbox.snag_in(&other, &["list"]).output().unwrap().stdout;
+    let list = String::from_utf8(list).unwrap();
+    assert!(
+        list.contains("Slow DNS") && list.contains("fix/dns"),
+        "{list}"
+    );
+}
+
+#[test]
+fn a_directory_that_does_not_exist_is_named() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .snag(&["-C", "../infar", "list"])
+        .assert()
+        .failure()
+        .stderr(contains("could not go to ../infar"));
+}
+
+#[test]
 fn outside_a_repo_there_is_no_list() {
     let sandbox = Sandbox::new();
 

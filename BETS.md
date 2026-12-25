@@ -20,6 +20,7 @@ Each of these waits for the reason next to it.
 | `snag stale`: open snags to check again after about 60 days, and rejected ones whose files changed | Old entries turn out to be wrong when we get to them |
 | `snag doctor`: check `gh`, the files and the history | Something breaks and it takes a while to see why |
 | Commands for parking, opening again and changing a topic | Editing the file gets in the way |
+| `snag list` for all repos at once | We wonder what's open everywhere, and go through the repos one by one |
 | An MCP server | Bet 6 is lost. Then a thin layer over the same code |
 | Snags waiting for other snags | Topics and PRs don't say enough about the order |
 | Releases, so mise can install it without Rust | It's used on a second machine |

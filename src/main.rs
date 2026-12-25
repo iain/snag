@@ -7,10 +7,11 @@ mod show;
 mod store;
 mod sync;
 
+use std::env;
 use std::io;
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, ColorChoice, Parser, Subcommand};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -25,6 +26,9 @@ use store::Store;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Run as if started in this directory, for the list of another repo
+    #[arg(short = 'C', global = true, value_name = "PATH")]
+    directory: Option<PathBuf>,
     /// Use colors; auto does in a terminal, unless NO_COLOR is set
     #[arg(long, global = true, value_name = "WHEN", default_value_t = ColorChoice::Auto)]
     color: ColorChoice,
@@ -152,8 +156,16 @@ fn one_line(text: &str) -> Result<String, String> {
 }
 
 fn main() -> Result<()> {
-    let Cli { command, color } = Cli::parse();
+    let Cli {
+        command,
+        directory,
+        color,
+    } = Cli::parse();
     use_colors(color);
+    if let Some(directory) = directory {
+        env::set_current_dir(&directory)
+            .with_context(|| format!("could not go to {}", directory.display()))?;
+    }
     let store = Store::open()?;
     match command {
         Command::Add(args) => add(&store, args),
