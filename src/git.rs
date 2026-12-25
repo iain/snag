@@ -6,14 +6,29 @@ use anyhow::{Context, Result};
 
 use crate::process::run;
 
-/// The name of the main checkout's directory, also from another worktree.
-pub fn repo_name() -> Result<String> {
-    let git_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+/// The repo's own git directory, which all its worktrees share.
+pub fn git_dir() -> Result<PathBuf> {
+    let path = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .context("not in a git repo")?;
-    let name = Path::new(&git_dir)
-        .parent()
-        .and_then(Path::file_name)
-        .context("could not find the repo's directory")?;
+    Ok(PathBuf::from(path))
+}
+
+/// The name of the directory that holds .git, or .bare as some people call it.
+/// Submodules and bare repos have a git directory with a name of its own.
+pub fn repo_name(git_dir: &Path) -> Result<String> {
+    let own_name = file_name(git_dir)?;
+    if own_name.starts_with('.') {
+        let parent = git_dir.parent().context("the repo has no directory")?;
+        file_name(parent)
+    } else {
+        Ok(own_name.trim_end_matches(".git").to_string())
+    }
+}
+
+fn file_name(path: &Path) -> Result<String> {
+    let name = path
+        .file_name()
+        .context("the repo's directory has no name")?;
     Ok(name.to_string_lossy().into_owned())
 }
 
@@ -58,6 +73,10 @@ impl History {
             .arg("-C")
             .arg(&self.root)
             .args(["-c", "user.name=snag", "-c", "user.email=snag@localhost"])
+            // Without these, git still reads its default files for them.
+            .args(["-c", "core.excludesFile=/dev/null"])
+            .args(["-c", "core.attributesFile=/dev/null"])
+            .arg("--literal-pathspecs")
             .args(args);
         run(&mut command).context("could not save the history")
     }

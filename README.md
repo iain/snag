@@ -39,8 +39,8 @@ A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
 | Status | Meaning | What `snag sync` does |
 | --- | --- | --- |
 | `open` | Can be taken | |
-| `waiting` | For a PR (`#12`), a date (`2027-01-31`) or something else | Opens it when the PR is merged or closed, or the date is there |
-| `in-progress` | Taken, on a branch | Moves it to `pr` when the branch has one, or removes it when that's merged already |
+| `waiting` | For a PR or issue (`#12`), a date (`2027-01-31`) or something else | Opens it when the PR or issue is closed or merged, or the date is there. It can't follow anything else |
+| `in-progress` | Taken, on a branch | Moves it to `pr` when the branch has one. When that's merged already it removes the snag, and when it's closed it opens it again |
 | `pr` | In review | Removes it when the PR is merged, opens it again when the PR is closed |
 | `parked` | Not now | |
 | `rejected` | Not ever, with the reason, so it isn't argued again | |
@@ -64,7 +64,7 @@ found = "the review of #12"
 Reload after dragging a tab: the old order is back.
 ```
 
-Edit them however you like: that's also how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`.
+Edit them however you like: that's also how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`. Fields of your own are kept, but comments between the `+++` lines aren't.
 
 The directory is a git repo of its own, with a commit for every change. Edits by hand are committed at the next change. To get a snag back that was removed:
 
@@ -74,7 +74,9 @@ git log --oneline -- app/3.md
 git checkout <commit before it was removed> -- app/3.md
 ```
 
-`<repo>` is the name of the main checkout's directory, so two repos with the same directory name share a list.
+Then set its `status` to `open`, or the next `snag sync` sees the merged PR and removes it again.
+
+`<repo>` is the name of the main checkout's directory. The list belongs to the first repo that uses the name, also after you move it. For another repo with the same name, set `SNAG_DIR` to keep its list elsewhere.
 
 ## Develop
 

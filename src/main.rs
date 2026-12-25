@@ -1,6 +1,7 @@
 mod entry;
 mod git;
 mod github;
+mod output;
 mod process;
 mod store;
 mod sync;
@@ -14,7 +15,8 @@ use clap::{Args, Parser, Subcommand};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use entry::{Entry, Status};
+use entry::{Entry, Status, trim_blank_lines};
+use output::say;
 use store::Store;
 
 /// A small, local list of problems found while working on something else.
@@ -45,18 +47,25 @@ enum Command {
 
 #[derive(Args)]
 struct AddArgs {
+    #[arg(value_parser = one_line)]
     title: String,
     /// Snags that fit together share a topic
-    #[arg(short, long)]
+    #[arg(short, long, value_parser = one_line)]
     topic: String,
     /// A file involved; can be given more than once
-    #[arg(short, long = "file", value_name = "PATH")]
+    #[arg(short, long = "file", value_name = "PATH", value_parser = one_line)]
     files: Vec<String>,
     /// Where it was found, such as a PR
-    #[arg(long, value_name = "WHERE")]
+    #[arg(long, value_name = "WHERE", allow_hyphen_values = true, value_parser = one_line)]
     found: Option<String>,
     /// How it goes wrong and what is known, as Markdown; - reads it from stdin
-    #[arg(short, long, value_name = "TEXT", default_value = "")]
+    #[arg(
+        short,
+        long,
+        value_name = "TEXT",
+        default_value = "",
+        allow_hyphen_values = true
+    )]
     body: String,
     #[command(flatten)]
     status: StatusArgs,
@@ -65,14 +74,14 @@ struct AddArgs {
 #[derive(Args)]
 #[group(multiple = false)]
 struct StatusArgs {
-    /// It can't be done before this: a PR (#12), a date (2027-01-31) or something else
-    #[arg(long, value_name = "WHAT")]
+    /// It can't be done before this: a PR or issue (#12), a date (2027-01-31) or something else
+    #[arg(long, value_name = "WHAT", value_parser = one_line)]
     waiting_for: Option<String>,
     /// Don't do it now
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", allow_hyphen_values = true, value_parser = one_line)]
     parked: Option<String>,
     /// Don't do it at all, but remember why
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", allow_hyphen_values = true, value_parser = one_line)]
     rejected: Option<String>,
 }
 
@@ -115,7 +124,7 @@ struct TakeArgs {
     #[arg(required = true)]
     ids: Vec<u32>,
     /// The branch they're fixed on; the current one when left out
-    #[arg(short, long)]
+    #[arg(short, long, value_parser = one_line)]
     branch: Option<String>,
 }
 
@@ -124,8 +133,19 @@ struct DoneArgs {
     #[arg(required = true)]
     ids: Vec<u32>,
     /// Keep them as rejected, so they aren't argued again
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", allow_hyphen_values = true, value_parser = one_line)]
     rejected: Option<String>,
+}
+
+fn one_line(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        Err("it can't be empty".to_string())
+    } else if text.contains(['\n', '\r']) {
+        Err("it has to be one line".to_string())
+    } else {
+        Ok(text.to_string())
+    }
 }
 
 fn main() -> Result<()> {
@@ -146,6 +166,13 @@ fn add(store: &Store, args: AddArgs) -> Result<()> {
     } else {
         args.body
     };
+    if let Some(waiting_for) = &args.status.waiting_for
+        && !sync::can_follow(waiting_for)
+    {
+        eprintln!(
+            "snag: sync can't tell when \"{waiting_for}\" is over, only for a PR or issue like #12 or a date like 2027-01-31"
+        );
+    }
     let change = store.change()?;
     let entry = Entry {
         id: change.new_id()?,
@@ -154,11 +181,14 @@ fn add(store: &Store, args: AddArgs) -> Result<()> {
         status: args.status.status(),
         files: args.files,
         found: args.found,
-        body: body.trim().to_string(),
+        body: trim_blank_lines(&body).to_string(),
+        extra: toml::Table::new(),
     };
     change.write(&entry)?;
-    println!("{}", entry.id);
-    change.commit("add", &[entry])
+    let id = entry.id;
+    change.commit("add", &[entry]);
+    say(id);
+    Ok(())
 }
 
 fn list(store: &Store, args: ListArgs) -> Result<()> {
@@ -176,8 +206,11 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
 }
 
 fn list_all(store: &Store, args: ListArgs) -> Result<()> {
-    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) =
-        store.entries()?.into_iter().partition(Entry::is_rejected);
+    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) = store
+        .read_all()?
+        .entries
+        .into_iter()
+        .partition(Entry::is_rejected);
     let mut hidden = 0;
     if args.all {
         entries.extend(rejected);
@@ -191,7 +224,7 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
     } else {
         show_topics(entries);
         if hidden > 0 {
-            println!("{hidden} rejected, see --all");
+            say(format!("{hidden} rejected, see --all"));
         }
     }
     Ok(())
@@ -207,7 +240,7 @@ fn print_json(store: &Store, entries: &[Entry]) -> Result<()> {
             entry,
         })
         .collect();
-    println!("{}", serde_json::to_string_pretty(&entries)?);
+    say(serde_json::to_string_pretty(&entries)?);
     Ok(())
 }
 
@@ -230,7 +263,7 @@ fn take(store: &Store, args: TakeArgs) -> Result<()> {
         };
         change.write(entry)?;
     }
-    change.commit("take", &entries)?;
+    change.commit("take", &entries);
     for entry in entries {
         entry.report(&entry.status);
     }
@@ -254,7 +287,7 @@ fn done(store: &Store, args: DoneArgs) -> Result<()> {
         }
         "done"
     };
-    change.commit(action, &entries)?;
+    change.commit(action, &entries);
     for entry in entries {
         entry.report(action);
     }
@@ -262,18 +295,18 @@ fn done(store: &Store, args: DoneArgs) -> Result<()> {
 }
 
 fn show(store: &Store, entry: &Entry) {
-    println!("{}  {}", entry.id, entry.title);
-    println!("topic: {}", entry.topic);
-    println!("status: {}", entry.status);
+    say(format!("{}  {}", entry.id, entry.title));
+    say(format!("topic: {}", entry.topic));
+    say(format!("status: {}", entry.status));
     if !entry.files.is_empty() {
-        println!("files: {}", entry.files.join(", "));
+        say(format!("files: {}", entry.files.join(", ")));
     }
     if let Some(found) = &entry.found {
-        println!("found: {found}");
+        say(format!("found: {found}"));
     }
-    println!("path: {}", store.path_of(entry.id).display());
+    say(format!("path: {}", store.path_of(entry.id).display()));
     if !entry.body.is_empty() {
-        println!("\n{}", entry.body);
+        say(format!("\n{}", entry.body));
     }
 }
 
@@ -283,12 +316,15 @@ fn show_topics(entries: Vec<Entry>) {
         topics.entry(entry.topic.clone()).or_default().push(entry);
     }
     for (topic, entries) in topics {
-        println!("{topic}");
+        say(topic);
         for entry in entries {
             if entry.status == Status::Open {
-                println!("  {}  {}", entry.id, entry.title);
+                say(format!("  {}  {}", entry.id, entry.title));
             } else {
-                println!("  {}  {}  ({})", entry.id, entry.title, entry.status);
+                say(format!(
+                    "  {}  {}  ({})",
+                    entry.id, entry.title, entry.status
+                ));
             }
         }
     }

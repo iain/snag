@@ -26,8 +26,9 @@ impl fmt::Display for Step {
 pub fn sync(store: &Store, dry_run: bool) -> Result<()> {
     let mut github = GitHub::default();
     let mut steps = Vec::new();
-    let mut failed = 0;
-    for entry in store.entries()? {
+    let listing = store.read_all()?;
+    let mut failed = listing.unreadable;
+    for entry in listing.entries {
         match next_step(&entry, &mut github) {
             Ok(Some(step)) => steps.push((entry, step)),
             Ok(None) => {}
@@ -52,25 +53,24 @@ pub fn sync(store: &Store, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
-fn apply(store: &Store, steps: Vec<(Entry, Step)>) -> Result<()> {
+fn apply(store: &Store, mut steps: Vec<(Entry, Step)>) -> Result<()> {
     let change = store.change()?;
-    let mut changed = Vec::new();
-    for (mut entry, step) in steps {
-        // Asking GitHub takes a while, and another session may have been faster.
-        let is_unchanged = change.entry(entry.id).is_ok_and(|now| now == entry);
-        if is_unchanged {
-            entry.report(&step);
-            match step {
-                Step::Set(status) => {
-                    entry.status = status;
-                    change.write(&entry)?;
-                }
-                Step::Remove => change.remove(entry.id)?,
+    // Asking GitHub takes a while, and another session may have been faster.
+    steps.retain(|(entry, _)| change.entry(entry.id).is_ok_and(|now| now == *entry));
+    for (entry, step) in &mut steps {
+        match step {
+            Step::Set(status) => {
+                entry.status = status.clone();
+                change.write(entry)?;
             }
-            changed.push(entry);
+            Step::Remove => change.remove(entry.id)?,
         }
     }
-    change.commit("sync", &changed)
+    change.commit("sync", steps.iter().map(|(entry, _)| entry));
+    for (entry, step) in &steps {
+        entry.report(step);
+    }
+    Ok(())
 }
 
 fn next_step(entry: &Entry, github: &mut GitHub) -> Result<Option<Step>> {
@@ -89,6 +89,8 @@ fn next_step(entry: &Entry, github: &mut GitHub) -> Result<Option<Step>> {
             } else if pull_requests.iter().any(|pr| pr.merged_after(*since)) {
                 // An older one is from an earlier use of the branch name.
                 Some(Step::Remove)
+            } else if pull_requests.iter().any(|pr| pr.closed_after(*since)) {
+                Some(Step::Set(Status::Open))
             } else {
                 None
             }
@@ -103,18 +105,27 @@ fn next_step(entry: &Entry, github: &mut GitHub) -> Result<Option<Step>> {
     Ok(step)
 }
 
+/// Whether sync can tell when it's over.
+pub fn can_follow(waiting_for: &str) -> bool {
+    number_of(waiting_for).is_some() || date_of(waiting_for).is_some()
+}
+
 fn is_over(waiting_for: &str, github: &mut GitHub) -> Result<bool> {
-    if let Some(number) = pull_request_number(waiting_for) {
-        Ok(github.pull_request(number)?.state != State::Open)
-    } else if let Ok(date) = waiting_for.parse::<Date>() {
+    if let Some(number) = number_of(waiting_for) {
+        Ok(!github.is_open(number)?)
+    } else if let Some(date) = date_of(waiting_for) {
         Ok(date <= today())
     } else {
         Ok(false)
     }
 }
 
-fn pull_request_number(text: &str) -> Option<u64> {
-    text.strip_prefix('#')?.parse().ok()
+fn number_of(waiting_for: &str) -> Option<u64> {
+    waiting_for.trim().strip_prefix('#')?.parse().ok()
+}
+
+fn date_of(waiting_for: &str) -> Option<Date> {
+    waiting_for.trim().parse().ok()
 }
 
 fn today() -> Date {

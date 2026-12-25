@@ -6,15 +6,24 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::entry::Entry;
-use crate::git::{History, repo_name};
+use crate::git::{History, git_dir, repo_name};
 
 const NEXT_ID: &str = "next-id";
+/// Holds the path of the repo's git directory.
+const OWNER: &str = "repo";
 
 /// The entries of one repo: a directory with a Markdown file per entry.
 pub struct Store {
+    git_dir: PathBuf,
     history: History,
     repo: String,
     dir: PathBuf,
+}
+
+/// What could be read of the list.
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub unreadable: usize,
 }
 
 /// A change to the list. Only one process at a time can have one, so what it
@@ -28,48 +37,97 @@ impl Store {
     /// The list of the repo we're in, which all its worktrees share.
     pub fn open() -> Result<Self> {
         let root = root()?;
-        let repo = repo_name()?;
+        let git_dir = git_dir()?;
+        let repo = repo_name(&git_dir)?;
         let dir = root.join(&repo);
-        Ok(Self {
+        let store = Self {
+            git_dir,
             history: History { root },
             repo,
             dir,
-        })
+        };
+        store.check_owner()?;
+        Ok(store)
+    }
+
+    /// Another repo with the same name would get its snags checked against the
+    /// wrong pull requests. A repo that was moved keeps its list.
+    fn check_owner(&self) -> Result<()> {
+        let file = self.dir.join(OWNER);
+        if file.exists() {
+            let owner = PathBuf::from(fs::read_to_string(file)?.trim_end());
+            if owner.exists() && owner != self.git_dir {
+                bail!(
+                    "the list \"{}\" belongs to {}: set SNAG_DIR to keep another one for this repo",
+                    self.repo,
+                    owner.display()
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn change(&self) -> Result<Change<'_>> {
         fs::create_dir_all(&self.dir)?;
         let lock = File::create(self.history.root.join(".lock"))?;
         lock.lock()?;
-        self.save("edit by hand")?;
-        Ok(Change {
+        self.check_owner()?;
+        self.save("edit by hand");
+        let change = Change {
             store: self,
             _lock: lock,
-        })
+        };
+        change.replace(
+            &self.dir.join(OWNER),
+            &format!("{}\n", self.git_dir.display()),
+        )?;
+        Ok(change)
     }
 
-    fn save(&self, message: &str) -> Result<()> {
-        self.history
-            .save(&self.repo, &format!("{}: {message}", self.repo))
+    /// Only warns when it fails, as the change itself is made. The next one
+    /// that works saves this one too.
+    fn save(&self, message: &str) {
+        let message = format!("{}: {message}", self.repo);
+        if let Err(error) = self.history.save(&self.repo, &message) {
+            eprintln!("snag: {error:#}");
+        }
     }
 
     /// Warns about files it can't read, rather than hiding the others.
-    pub fn entries(&self) -> Result<Vec<Entry>> {
-        if !self.dir.exists() {
-            return Ok(Vec::new());
-        }
+    pub fn read_all(&self) -> Result<Listing> {
         let mut entries = Vec::new();
-        for file in fs::read_dir(&self.dir)? {
-            let path = file?.path();
-            if let Some(id) = id_of(&path) {
-                match read(id, &path) {
-                    Ok(entry) => entries.push(entry),
-                    Err(error) => eprintln!("snag: {error:#}"),
+        let mut unreadable = 0;
+        for id in self.ids()? {
+            let path = self.path_of(id);
+            match read(id, &path) {
+                Ok(entry) => entries.push(entry),
+                // Another session just finished it.
+                Err(_) if !path.exists() => {}
+                Err(error) => {
+                    eprintln!("snag: {error:#}");
+                    unreadable += 1;
                 }
             }
         }
-        entries.sort_by_key(|entry| entry.id);
-        Ok(entries)
+        Ok(Listing {
+            entries,
+            unreadable,
+        })
+    }
+
+    /// The numbers of the files, lowest first.
+    fn ids(&self) -> Result<Vec<u32>> {
+        if !self.dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut ids = Vec::new();
+        for file in fs::read_dir(&self.dir)? {
+            if let Some(id) = id_of(&file?.path()) {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        Ok(ids)
     }
 
     pub fn entry(&self, id: u32) -> Result<Entry> {
@@ -100,7 +158,7 @@ impl Change<'_> {
     /// it's done.
     pub fn new_id(&self) -> Result<u32> {
         let path = self.store.dir.join(NEXT_ID);
-        let id = if path.exists() {
+        let next = if path.exists() {
             fs::read_to_string(&path)?
                 .trim()
                 .parse()
@@ -108,15 +166,23 @@ impl Change<'_> {
         } else {
             1
         };
-        fs::write(path, format!("{}\n", id + 1))?;
+        // The counter can be behind when files were added by hand.
+        let highest = self.store.ids()?.last().copied().unwrap_or(0);
+        let id = next.max(highest + 1);
+        self.replace(&path, &format!("{}\n", id + 1))?;
         Ok(id)
     }
 
     pub fn write(&self, entry: &Entry) -> Result<()> {
-        // A session listing them at the same time must not read half a file.
+        self.replace(&self.store.path_of(entry.id), &entry.render()?)
+    }
+
+    /// In one step, so nobody reads half a file, or is left with one after a
+    /// crash or on a full disk.
+    fn replace(&self, path: &Path, text: &str) -> Result<()> {
         let new = self.store.dir.join(".new");
-        fs::write(&new, entry.render()?)?;
-        fs::rename(new, self.store.path_of(entry.id))?;
+        fs::write(&new, text)?;
+        fs::rename(new, path)?;
         Ok(())
     }
 
@@ -126,12 +192,12 @@ impl Change<'_> {
     }
 
     /// Saves the change in the history, and lets the next process have its turn.
-    pub fn commit(self, action: &str, entries: &[Entry]) -> Result<()> {
+    pub fn commit<'e>(self, action: &str, entries: impl IntoIterator<Item = &'e Entry>) {
         let names: Vec<String> = entries
-            .iter()
+            .into_iter()
             .map(|entry| format!("{}, {}", entry.id, entry.title))
             .collect();
-        self.store.save(&format!("{action} {}", names.join("; ")))
+        self.store.save(&format!("{action} {}", names.join("; ")));
     }
 }
 
@@ -139,12 +205,15 @@ fn read(id: u32, path: &Path) -> Result<Entry> {
     fs::read_to_string(path)
         .map_err(Into::into)
         .and_then(|text| Entry::parse(id, &text))
-        .with_context(|| format!("could not read {}", path.display()))
+        .with_context(|| format!("could not read {}, so fix or delete it", path.display()))
 }
 
+/// Only for the name a snag's file has, so 1.md but not 001.md.
 fn id_of(path: &Path) -> Option<u32> {
-    if path.extension()? == "md" {
-        path.file_stem()?.to_str()?.parse().ok()
+    let name = path.file_name()?.to_str()?;
+    let id = name.strip_suffix(".md")?.parse().ok()?;
+    if name == format!("{id}.md") {
+        Some(id)
     } else {
         None
     }

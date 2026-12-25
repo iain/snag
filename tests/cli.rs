@@ -1,7 +1,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command as Process;
+use std::process::{Command as Process, Stdio};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -43,12 +43,14 @@ impl Sandbox {
             std::env::var("PATH").unwrap()
         );
         let mut command = Command::cargo_bin("snag").unwrap();
+        for name in git_variables() {
+            command.env_remove(name);
+        }
         command
             .current_dir(dir)
             .env("HOME", self.dir.path())
             .env("XDG_STATE_HOME", self.dir.path().join("state"))
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
-            .env_remove("GIT_CONFIG_GLOBAL")
             .env("PATH", path)
             .env_remove("SNAG_DIR")
             .args(args);
@@ -69,10 +71,21 @@ impl Sandbox {
         fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// GitHub has this one PR, for any number or branch asked for.
+    /// GitHub has this one PR, for any number or branch asked for, and we're
+    /// logged in as "me".
     fn github_has(&self, pull_request: &str) {
+        let state = if pull_request.contains("OPEN") {
+            "open"
+        } else {
+            "closed"
+        };
         self.gh(&format!(
-            "if [ \"$2\" = list ]; then echo '[{pull_request}]'; else echo '{pull_request}'; fi"
+            "case \"$1 $2\" in
+                'api user') echo me ;;
+                'api '*) echo {state} ;;
+                'pr list') echo '[{pull_request}]' ;;
+                *) echo '{pull_request}' ;;
+            esac"
         ));
     }
 
@@ -83,8 +96,19 @@ impl Sandbox {
     }
 }
 
+/// Set when the tests run from a git hook, and they'd lead to the real repo.
+fn git_variables() -> impl Iterator<Item = String> {
+    std::env::vars()
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("GIT_"))
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Process::new("git")
+    let mut command = Process::new("git");
+    for name in git_variables() {
+        command.env_remove(name);
+    }
+    let output = command
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -328,10 +352,9 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
     );
 }
 
-const OPEN: &str = r#"{"number":12,"state":"OPEN","mergedAt":null,"isCrossRepository":false}"#;
-const MERGED: &str =
-    r#"{"number":12,"state":"MERGED","mergedAt":"2999-01-01T00:00:00Z","isCrossRepository":false}"#;
-const CLOSED: &str = r#"{"number":12,"state":"CLOSED","mergedAt":null,"isCrossRepository":false}"#;
+const OPEN: &str = r#"{"number":12,"state":"OPEN","mergedAt":null,"closedAt":null,"isCrossRepository":false,"author":{"login":"me"}}"#;
+const MERGED: &str = r#"{"number":12,"state":"MERGED","mergedAt":"2999-01-01T00:00:00Z","closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"author":{"login":"me"}}"#;
+const CLOSED: &str = r#"{"number":12,"state":"CLOSED","mergedAt":null,"closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"author":{"login":"me"}}"#;
 
 #[test]
 fn sync_opens_a_snag_once_the_pr_it_waits_for_is_no_longer_open() {
@@ -392,7 +415,9 @@ fn sync_ignores_prs_that_cannot_hold_the_fix() {
     sandbox.run(&["add", "Tabs", "--topic=a"]);
     sandbox.run(&["take", "1"]);
     let before_it_was_taken = MERGED.replace("2999", "2020");
-    let from_a_fork = MERGED.replace("Repository\":false", "Repository\":true");
+    let from_a_fork = MERGED
+        .replace("Repository\":false", "Repository\":true")
+        .replace("\"me\"", "\"somebody else\"");
 
     for pull_request in [before_it_was_taken, from_a_fork] {
         let list = sandbox.list_after_sync_with(&pull_request);
@@ -521,4 +546,282 @@ fn the_history_says_which_snags_a_sync_changed() {
 
     let last = git(&sandbox.store(), &["log", "-1", "--format=%s"]);
     assert_eq!(last, "app: sync 1, Tabs\n");
+}
+
+#[test]
+fn a_field_has_to_be_one_line_with_something_on_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    for args in [
+        ["add", "", "--topic=a"],
+        ["add", "Title", "--topic="],
+        ["add", "--topic=a", "Two\nlines"],
+        ["done", "1", "--rejected= "],
+        ["take", "1", "--branch="],
+    ] {
+        sandbox.snag(&args).assert().failure();
+    }
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
+}
+
+#[test]
+fn a_file_can_have_windows_line_endings_and_no_body() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let text = "+++\r\ntitle = \"Windows\"\r\ntopic = \"a\"\r\nstatus = \"open\"\r\n+++";
+    fs::write(sandbox.store().join("app/1.md"), text).unwrap();
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Windows\n");
+}
+
+#[test]
+fn a_body_that_starts_with_code_keeps_its_indentation() {
+    let sandbox = Sandbox::new();
+
+    sandbox.run(&["add", "Tabs", "--topic=a", "--body=\n\n    one\n    two\n"]);
+
+    let shown = sandbox.run(&["list", "1"]);
+    assert!(shown.ends_with("\n\n    one\n    two\n"), "{shown}");
+}
+
+#[test]
+fn a_body_can_start_with_a_dash() {
+    let sandbox = Sandbox::new();
+
+    sandbox.run(&["add", "Tabs", "--topic=a", "--body", "- a bullet"]);
+
+    let shown = sandbox.run(&["list", "1"]);
+    assert!(shown.contains("- a bullet"), "{shown}");
+}
+
+#[test]
+fn a_field_added_by_hand_is_kept() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let file = sandbox.store().join("app/1.md");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        text.replacen("+++\n", "+++\nnote = \"keep me\"\n", 1),
+    )
+    .unwrap();
+
+    sandbox.run(&["take", "1"]);
+
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("note = \"keep me\""), "{text}");
+}
+
+#[test]
+fn adding_never_overwrites_a_snag() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "First", "--topic=a"]);
+    fs::remove_file(sandbox.store().join("app/next-id")).unwrap();
+
+    sandbox.run(&["add", "Second", "--topic=a"]);
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  First\n  2  Second\n");
+}
+
+#[test]
+fn a_file_with_another_kind_of_name_is_not_a_snag() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "First", "--topic=a"]);
+    let dir = sandbox.store().join("app");
+    fs::copy(dir.join("1.md"), dir.join("007.md")).unwrap();
+
+    sandbox
+        .snag(&["list"])
+        .assert()
+        .success()
+        .stdout("a\n  1  First\n")
+        .stderr("");
+}
+
+#[test]
+fn bare_repos_and_submodules_have_a_list_of_their_own() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    let submodule = root.join("app/lib");
+    git(root, &["init", "-q", "--bare", "server.git"]);
+    git(root, &["init", "-q", "--bare", "project/.bare"]);
+    fs::create_dir_all(root.join("app/.git/modules")).unwrap();
+    git(
+        root,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir=app/.git/modules/lib",
+            "app/lib",
+        ],
+    );
+
+    for dir in [
+        root.join("server.git"),
+        root.join("project/.bare"),
+        submodule,
+    ] {
+        sandbox
+            .snag_in(&dir, &["add", "Tabs", "--topic=a"])
+            .assert()
+            .success();
+    }
+
+    for list in ["server", "project", "lib"] {
+        assert!(sandbox.store().join(list).join("1.md").exists(), "{list}");
+    }
+}
+
+#[test]
+fn a_list_belongs_to_one_repo_which_can_be_moved() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let other = sandbox.dir.path().join("elsewhere/app");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+
+    sandbox
+        .snag_in(&other, &["list"])
+        .assert()
+        .failure()
+        .stderr(contains("belongs to").and(contains("SNAG_DIR")));
+
+    fs::remove_dir_all(&other).unwrap();
+    fs::rename(sandbox.repo(), &other).unwrap();
+    sandbox
+        .snag_in(&other, &["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"));
+}
+
+#[test]
+fn the_history_is_kept_when_the_user_ignores_files_of_that_name() {
+    let sandbox = Sandbox::new();
+    let config = sandbox.dir.path().join("config/git");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("ignore"), "app\n*.md\n").unwrap();
+
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    let files = git(&sandbox.store(), &["ls-files"]);
+    assert!(files.contains("app/1.md"), "{files}");
+}
+
+#[test]
+fn a_change_counts_when_only_its_history_could_not_be_saved() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "First", "--topic=a"]);
+    let lock = sandbox.store().join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+
+    sandbox
+        .snag(&["add", "Second", "--topic=a"])
+        .assert()
+        .success()
+        .stdout("2\n")
+        .stderr(contains("could not save the history"));
+
+    fs::remove_file(lock).unwrap();
+    sandbox.run(&["add", "Third", "--topic=a"]);
+    let files = git(&sandbox.store(), &["ls-files"]);
+    assert!(files.contains("app/2.md"), "{files}");
+}
+
+#[test]
+fn a_broken_file_says_how_to_get_rid_of_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Broken", "--topic=a"]);
+    fs::write(sandbox.store().join("app/1.md"), "oops").unwrap();
+
+    sandbox
+        .snag(&["done", "1"])
+        .assert()
+        .failure()
+        .stderr(contains("app/1.md, so fix or delete it"));
+}
+
+#[test]
+fn sync_fails_when_it_could_not_read_a_snag() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Broken", "--topic=a"]);
+    fs::write(sandbox.store().join("app/1.md"), "oops").unwrap();
+
+    sandbox
+        .snag(&["sync"])
+        .assert()
+        .failure()
+        .stderr(contains("1 could not be checked"));
+}
+
+#[test]
+fn sync_opens_a_taken_snag_whose_pr_was_closed_before_it_was_seen() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["take", "1"]);
+
+    let list = sandbox.list_after_sync_with(CLOSED);
+
+    assert!(list.contains("Tabs\n"), "{list}");
+}
+
+#[test]
+fn sync_follows_your_own_pr_from_a_fork() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["take", "1"]);
+
+    let from_my_fork = OPEN.replace("Repository\":false", "Repository\":true");
+    let list = sandbox.list_after_sync_with(&from_my_fork);
+
+    assert!(list.contains("Tabs  (PR #12)"), "{list}");
+}
+
+#[test]
+fn sync_opens_a_snag_when_the_issue_it_waits_for_is_closed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#40"]);
+    sandbox.gh("if [ \"$1\" = api ]; then echo closed; else echo 'not a PR' >&2; exit 1; fi");
+
+    sandbox.run(&["sync"]);
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
+}
+
+#[test]
+fn adding_says_when_sync_cannot_follow_what_a_snag_waits_for() {
+    let sandbox = Sandbox::new();
+
+    for (waiting_for, warning) in [("#12", ""), ("2027-01-31", ""), ("12", "can't tell when")] {
+        sandbox
+            .snag(&["add", "Tabs", "--topic=a", "--waiting-for", waiting_for])
+            .assert()
+            .success()
+            .stderr(contains(warning));
+    }
+}
+
+#[test]
+fn a_command_finishes_its_work_when_nobody_reads_its_output() {
+    let sandbox = Sandbox::new();
+    for title in ["First", "Second"] {
+        sandbox.run(&["add", title, "--topic=a", "--waiting-for=2020-01-31"]);
+    }
+
+    let mut command = Process::new("sh");
+    command.args(["-c", "sleep 0.2; exec \"$0\" sync"]);
+    command.arg(assert_cmd::cargo::cargo_bin("snag"));
+    let mut child = command
+        .current_dir(sandbox.repo())
+        .env("SNAG_DIR", sandbox.store())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  First\n  2  Second\n");
 }
