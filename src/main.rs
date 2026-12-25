@@ -36,13 +36,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Put a problem on the list
+    /// Put a problem on the list; see list --all first, as it can be known or rejected
     Add(AddArgs),
     /// Show the list by topic, or everything about one snag
     List(ListArgs),
-    /// Claim snags before working on them
+    /// Claim snags for the branch you're on, before working on them
     Take(TakeArgs),
-    /// Take snags off the list, such as one that's solved already; sync does it for merged ones
+    /// Take snags off the list that need no fix; sync removes taken ones when their PR is merged
     Done(DoneArgs),
     /// Update the list with what happened on GitHub; run it before choosing what to work on
     Sync {
