@@ -10,7 +10,7 @@ use crate::output::say;
 const FENCE: &str = "+++";
 
 /// Every field an entry can have, in any status.
-const FIELDS: [&str; 10] = [
+pub const FIELDS: [&str; 10] = [
     "title",
     "topic",
     "files",

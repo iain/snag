@@ -69,6 +69,8 @@ impl Sandbox {
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("PATH", path)
             .env_remove("SNAG_DIR")
+            .env_remove("VISUAL")
+            .env_remove("EDITOR")
             .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
             .env_remove("RUST_BACKTRACE")
@@ -228,7 +230,7 @@ fn one_snag_has_colors_too_but_not_in_its_text() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a", "--body=# Why"]);
 
-    let colored = sandbox.run(&["list", "1", "--color=always"]);
+    let colored = sandbox.run(&["show", "1", "--color=always"]);
 
     let expected = "<36>1<0>  <1>Tabs<0>\n<2>topic:<0> a\n<2>status:<0> open\n";
     assert!(
@@ -247,7 +249,7 @@ fn an_empty_list_says_so() {
 }
 
 #[test]
-fn listing_one_snag_shows_everything_known_about_it() {
+fn one_snag_can_be_shown_with_everything_known_about_it() {
     let sandbox = Sandbox::new();
     sandbox
         .snag(&[
@@ -263,7 +265,7 @@ fn listing_one_snag_shows_everything_known_about_it() {
         .assert()
         .success();
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
 
     for part in [
         "Tabs forget their order",
@@ -276,6 +278,114 @@ fn listing_one_snag_shows_everything_known_about_it() {
     ] {
         assert!(shown.contains(part), "{part:?} is missing from:\n{shown}");
     }
+}
+
+#[test]
+fn the_json_of_one_snag_is_the_same_as_in_the_list() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--body=Why"]);
+
+    let json =
+        |args: &[&str]| -> serde_json::Value { serde_json::from_str(&sandbox.run(args)).unwrap() };
+
+    assert_eq!(json(&["show", "1", "--json"]), json(&["list", "--json"])[0]);
+}
+
+#[test]
+fn one_field_can_be_shown_without_anything_around_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&[
+        "add",
+        "Tabs",
+        "--topic=tab bar",
+        "--waiting-for=#12",
+        "--file=a.ts",
+        "--file=b.ts",
+        "--body=One\n\nTwo",
+    ]);
+
+    let field = |name: &str| sandbox.run(&["show", "1", "--field", name]);
+
+    assert_eq!(field("topic"), "tab bar\n");
+    assert_eq!(field("status"), "waiting\n");
+    assert_eq!(field("waiting-for"), "#12\n");
+    assert_eq!(field("id"), "1\n");
+    assert_eq!(field("files"), "a.ts\nb.ts\n");
+    assert_eq!(field("body"), "One\n\nTwo\n");
+}
+
+#[test]
+fn a_field_that_a_snag_does_not_have_is_empty_but_it_has_to_exist() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    for field in ["pr", "files", "body"] {
+        assert_eq!(sandbox.run(&["show", "1", "--field", field]), "", "{field}");
+    }
+    sandbox
+        .snag(&["show", "1", "--field=tpoic"])
+        .assert()
+        .failure()
+        .stderr(contains("topic"));
+}
+
+#[test]
+fn a_snag_can_be_edited_in_the_users_editor() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .snag(&["show", "1", "--edit"])
+        .env("EDITOR", "sed -i.old 's/Tabs/Tab order/'")
+        .assert()
+        .success()
+        .stdout("");
+    sandbox
+        .snag(&["show", "1", "--edit"])
+        .env("VISUAL", "sed -i.old 's/order/bar/'")
+        .env("EDITOR", "false")
+        .assert()
+        .success();
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tab bar\n");
+}
+
+#[test]
+fn a_mistake_made_in_the_editor_can_be_fixed_there() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let edit = |script: &str| {
+        sandbox
+            .snag(&["show", "1", "--edit"])
+            .env("EDITOR", format!("sed -i.old '{script}'"))
+            .assert()
+    };
+
+    edit("s/open/opne/")
+        .failure()
+        .stderr(contains("app/1.md").and(contains("opne")));
+    edit("s/opne/open/").success();
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
+}
+
+#[test]
+fn editing_says_why_it_cannot_start() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    let edit = |id: &str, editor: &str| {
+        sandbox
+            .snag(&["show", id, "--edit"])
+            .env("EDITOR", editor)
+            .assert()
+            .failure()
+    };
+
+    edit("1", "").stderr(contains("EDITOR"));
+    edit("1", "false").stderr(contains("false"));
+    edit("2", "touch").stderr(contains("there is no snag 2"));
+    assert!(!sandbox.store().join("app/2.md").exists());
 }
 
 #[test]
@@ -818,7 +928,7 @@ fn a_snag_that_cannot_be_reached_is_not_taken_for_a_finished_one() {
         .stdout(contains("Tabs"))
         .stderr(contains("app/2.md"));
     sandbox
-        .snag(&["list", "2"])
+        .snag(&["show", "2"])
         .assert()
         .failure()
         .stderr(contains("app/2.md"));
@@ -993,7 +1103,7 @@ fn a_body_that_starts_with_code_keeps_its_indentation() {
 
     sandbox.run(&["add", "Tabs", "--topic=a", "--body=\n\n    one\n    two\n"]);
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
     assert!(shown.ends_with("\n\n    one\n    two\n"), "{shown}");
 }
 
@@ -1003,7 +1113,7 @@ fn a_body_can_start_with_a_dash() {
 
     sandbox.run(&["add", "Tabs", "--topic=a", "--body", "- a bullet"]);
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
     assert!(shown.contains("- a bullet"), "{shown}");
 }
 

@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::entry::Entry;
 use crate::git::{History, git_dir, repo_exists, repo_name, shared_by_worktrees};
+use crate::process::non_empty_var;
 
 const NEXT_ID: &str = "next-id";
 /// Holds the path of the repo's git directory.
@@ -156,11 +157,15 @@ impl List {
     }
 
     pub fn entry(&self, id: u32) -> Result<Entry> {
+        read(id, &self.existing_path_of(id)?)
+    }
+
+    pub fn existing_path_of(&self, id: u32) -> Result<PathBuf> {
         let path = self.path_of(id);
         if is_missing(&path) {
             bail!("there is no snag {id}");
         }
-        read(id, &path)
+        Ok(path)
     }
 
     pub fn path_of(&self, id: u32) -> PathBuf {
@@ -272,8 +277,4 @@ fn root() -> Result<PathBuf> {
         let home = env::home_dir().context("could not find the home directory")?;
         Ok(home.join(".local/state/snag"))
     }
-}
-
-fn non_empty_var(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|value| !value.is_empty())
 }
