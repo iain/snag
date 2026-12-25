@@ -478,6 +478,7 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
     assert_eq!(
         list,
         serde_json::json!([{
+            "repo": "app",
             "id": 1,
             "title": "Tabs",
             "topic": "a",
@@ -665,6 +666,103 @@ fn every_command_can_be_run_for_another_repo() {
         .assert()
         .success()
         .stdout(contains("Slow DNS").and(contains("fix/dns")));
+}
+
+#[test]
+fn the_lists_of_all_repos_can_be_shown_from_anywhere() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=tab bar"]);
+    sandbox.run(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"]);
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["list", "--all-repos"])
+        .assert()
+        .success()
+        .stdout(
+            "\
+app
+  tab bar
+    1  Tabs
+
+infra
+  dns
+    1  Slow DNS
+",
+        );
+}
+
+#[test]
+fn repos_with_nothing_to_show_are_left_out() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["add", "Colors", "--topic=a", "--rejected=ugly"]);
+    sandbox.run(&[
+        "-C",
+        "../infra",
+        "add",
+        "DNS",
+        "--topic=b",
+        "--rejected=rare",
+    ]);
+
+    assert_eq!(
+        sandbox.run(&["list", "--all-repos"]),
+        "app\n  a\n    1  Tabs\n\n2 rejected, see --all\n"
+    );
+    assert!(
+        sandbox
+            .run(&["list", "--all-repos", "--all"])
+            .contains("DNS")
+    );
+}
+
+#[test]
+fn without_any_list_there_is_nothing_in_all_repos() {
+    let sandbox = Sandbox::new();
+
+    assert_eq!(
+        sandbox.run(&["list", "--all-repos"]),
+        "Nothing on the list\n"
+    );
+}
+
+#[test]
+fn the_json_list_says_which_repo_a_snag_is_from() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
+
+    let list = sandbox.run(&["list", "--all-repos", "--json"]);
+
+    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list[0]["repo"], "app");
+    assert_eq!(list[0]["title"], "Tabs");
+    assert_eq!(list[1]["repo"], "infra");
+    assert_eq!(list[1]["title"], "DNS");
+}
+
+#[test]
+fn a_list_that_cannot_be_read_does_not_hide_the_other_repos() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
+    let locked = sandbox.store().join("app");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let text = sandbox.snag(&["list", "--all-repos"]).assert();
+    let json = sandbox.snag(&["list", "--all-repos", "--json"]).assert();
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    text.success()
+        .stdout("infra\n  b\n    1  DNS\n")
+        .stderr(contains("state/snag/app"));
+    json.failure()
+        .stdout(contains("DNS"))
+        .stderr(contains("1 could not be read"));
 }
 
 #[test]

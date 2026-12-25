@@ -13,11 +13,16 @@ const NEXT_ID: &str = "next-id";
 const OWNER: &str = "repo";
 
 /// The entries of one repo: a directory with a Markdown file per entry.
+pub struct List {
+    pub repo: String,
+    dir: PathBuf,
+}
+
+/// The list of the repo we're in, with what it takes to change it.
 pub struct Store {
+    pub list: List,
     git_dir: PathBuf,
     history: History,
-    repo: String,
-    dir: PathBuf,
 }
 
 /// What could be read of the list.
@@ -41,10 +46,9 @@ impl Store {
         let repo = repo_name(&git_dir)?;
         let dir = root.join(&repo);
         let store = Self {
+            list: List { repo, dir },
             git_dir,
             history: History { root },
-            repo,
-            dir,
         };
         store.check_owner()?;
         Ok(store)
@@ -53,14 +57,14 @@ impl Store {
     /// Another repo with the same name would get its snags checked against the
     /// wrong pull requests. A repo that was moved keeps its list.
     fn check_owner(&self) -> Result<()> {
-        let file = self.dir.join(OWNER);
+        let file = self.list.dir.join(OWNER);
         if file.exists() {
             let owner = fs::read_to_string(file)?;
             let owner = shared_by_worktrees(Path::new(owner.trim_end()));
             if owner != self.git_dir && repo_exists(&owner) {
                 bail!(
                     "the list \"{}\" belongs to {}: set SNAG_DIR to keep another one for this repo",
-                    self.repo,
+                    self.list.repo,
                     owner.display()
                 );
             }
@@ -69,7 +73,7 @@ impl Store {
     }
 
     pub fn change(&self) -> Result<Change<'_>> {
-        fs::create_dir_all(&self.dir)?;
+        fs::create_dir_all(&self.list.dir)?;
         let lock = File::create(self.history.root.join(".lock"))?;
         lock.lock()?;
         self.check_owner()?;
@@ -82,8 +86,32 @@ impl Store {
     }
 
     fn save(&self, message: &str) -> Result<()> {
-        self.history
-            .save(&self.repo, &format!("{}: {message}", self.repo))
+        let repo = &self.list.repo;
+        self.history.save(repo, &format!("{repo}: {message}"))
+    }
+}
+
+impl List {
+    /// The lists of all repos, by name.
+    pub fn all() -> Result<Vec<Self>> {
+        let root = root()?;
+        if !root.exists() {
+            return Ok(Vec::new());
+        }
+        let mut lists = Vec::new();
+        for file in fs::read_dir(root)? {
+            let dir = file?.path();
+            let repo = dir.file_name().unwrap_or_default().to_string_lossy();
+            // The history is next to the lists.
+            if dir.is_dir() && repo != ".git" {
+                lists.push(Self {
+                    repo: repo.into_owned(),
+                    dir,
+                });
+            }
+        }
+        lists.sort_by(|a, b| a.repo.cmp(&b.repo));
+        Ok(lists)
     }
 
     /// Warns about files it can't read, rather than hiding the others.
@@ -114,7 +142,9 @@ impl Store {
             return Ok(Vec::new());
         }
         let mut ids = Vec::new();
-        for file in fs::read_dir(&self.dir)? {
+        let files = fs::read_dir(&self.dir)
+            .with_context(|| format!("could not read {}", self.dir.display()))?;
+        for file in files {
             if let Some(id) = id_of(&file?.path()) {
                 ids.push(id);
             }
@@ -138,7 +168,7 @@ impl Store {
 
 impl Change<'_> {
     pub fn entry(&self, id: u32) -> Result<Entry> {
-        self.store.entry(id)
+        self.store.list.entry(id)
     }
 
     /// Fails when one of them doesn't exist, so a command does all or nothing.
@@ -150,7 +180,7 @@ impl Change<'_> {
     /// Counted in a file, as a number must keep meaning the same snag after
     /// it's done.
     pub fn new_id(&self) -> Result<u32> {
-        let path = self.store.dir.join(NEXT_ID);
+        let path = self.store.list.dir.join(NEXT_ID);
         let next = if path.exists() {
             fs::read_to_string(&path)?
                 .trim()
@@ -160,7 +190,7 @@ impl Change<'_> {
             1
         };
         // The counter can be behind when files were added by hand.
-        let highest = self.store.ids()?.last().copied().unwrap_or(0);
+        let highest = self.store.list.ids()?.last().copied().unwrap_or(0);
         let id = next.max(highest + 1);
         self.replace(&path, &format!("{}\n", id + 1))?;
         Ok(id)
@@ -168,20 +198,20 @@ impl Change<'_> {
 
     pub fn write(&self, entry: &Entry) -> Result<()> {
         self.claim_list()?;
-        self.replace(&self.store.path_of(entry.id), &entry.render()?)
+        self.replace(&self.store.list.path_of(entry.id), &entry.render()?)
     }
 
     /// Only when there's something to change, so a mistake in the wrong repo
     /// doesn't keep the right one out.
     fn claim_list(&self) -> Result<()> {
         let owner = format!("{}\n", self.store.git_dir.display());
-        self.replace(&self.store.dir.join(OWNER), &owner)
+        self.replace(&self.store.list.dir.join(OWNER), &owner)
     }
 
     /// In one step, so nobody reads half a file, or is left with one after a
     /// crash or on a full disk.
     fn replace(&self, path: &Path, text: &str) -> Result<()> {
-        let new = self.store.dir.join(".new");
+        let new = self.store.list.dir.join(".new");
         fs::write(&new, text)?;
         fs::rename(new, path)?;
         Ok(())
@@ -189,7 +219,7 @@ impl Change<'_> {
 
     pub fn remove(&self, id: u32) -> Result<()> {
         self.claim_list()?;
-        fs::remove_file(self.store.path_of(id))?;
+        fs::remove_file(self.store.list.path_of(id))?;
         Ok(())
     }
 

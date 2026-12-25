@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use entry::{Entry, Status, trim_blank_lines};
 use output::{say, terminal_width};
-use store::Store;
+use store::{List, Store};
 
 /// A small, local list of problems found while working on something else.
 #[derive(Parser)]
@@ -113,12 +113,16 @@ struct ListArgs {
     /// Include the rejected ones
     #[arg(short, long)]
     all: bool,
+    /// Show the lists of all repos, from any directory
+    #[arg(long, conflicts_with = "id")]
+    all_repos: bool,
     #[arg(long)]
     json: bool,
 }
 
 #[derive(Serialize)]
 struct JsonEntry<'a> {
+    repo: &'a str,
     id: u32,
     path: PathBuf,
     body: &'a str,
@@ -167,13 +171,12 @@ fn main() -> Result<()> {
             .with_context(|| format!("could not go to {}", directory.display()))?;
         git::forget_current_repo()?;
     }
-    let store = Store::open()?;
     match command {
-        Command::Add(args) => add(&store, args),
-        Command::List(args) => list(&store, args),
-        Command::Take(args) => take(&store, args),
-        Command::Done(args) => done(&store, args),
-        Command::Sync { dry_run } => sync::sync(&store, dry_run),
+        Command::Add(args) => add(&Store::open()?, args),
+        Command::List(args) => list(args),
+        Command::Take(args) => take(&Store::open()?, args),
+        Command::Done(args) => done(&Store::open()?, args),
+        Command::Sync { dry_run } => sync::sync(&Store::open()?, dry_run),
     }
 }
 
@@ -217,65 +220,96 @@ fn add(store: &Store, args: AddArgs) -> Result<()> {
     Ok(())
 }
 
-fn list(store: &Store, args: ListArgs) -> Result<()> {
-    if let Some(id) = args.id {
-        let entry = store.entry(id)?;
-        if args.json {
-            print_json(store, &[entry])
-        } else {
-            say(show::details(&entry, &store.path_of(id)));
-            Ok(())
-        }
+fn list(args: ListArgs) -> Result<()> {
+    if args.all_repos {
+        list_all(&List::all()?, args)
     } else {
-        list_all(store, args)
+        let list = Store::open()?.list;
+        if let Some(id) = args.id {
+            show_one(&list, id, args.json)
+        } else {
+            list_all(&[list], args)
+        }
     }
 }
 
-fn list_all(store: &Store, args: ListArgs) -> Result<()> {
-    let listing = store.read_all()?;
-    let (rejected, mut entries): (Vec<Entry>, Vec<Entry>) =
-        listing.entries.into_iter().partition(Entry::is_rejected);
-    let mut hidden = 0;
-    if args.all {
-        entries.extend(rejected);
-        entries.sort_by_key(|entry| entry.id);
+fn show_one(list: &List, id: u32, json: bool) -> Result<()> {
+    let entry = list.entry(id)?;
+    if json {
+        print_json(&[(list, vec![entry])])
     } else {
-        hidden = rejected.len();
+        say(show::details(&entry, &list.path_of(id)));
+        Ok(())
+    }
+}
+
+fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
+    let mut shown = Vec::new();
+    let mut hidden = 0;
+    let mut unreadable = 0;
+    for list in lists {
+        let listing = match list.read_all() {
+            Ok(listing) => listing,
+            // The other repos can still be shown.
+            Err(error) if args.all_repos => {
+                eprintln!("snag: {error:#}");
+                unreadable += 1;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        unreadable += listing.unreadable;
+        let mut entries = listing.entries;
+        if !args.all {
+            let count = entries.len();
+            entries.retain(|entry| !entry.is_rejected());
+            hidden += count - entries.len();
+        }
+        if !entries.is_empty() {
+            shown.push((list, entries));
+        }
     }
 
     if args.json {
-        print_json(store, &entries)?;
-        if listing.unreadable > 0 {
-            bail!("{} could not be read", listing.unreadable);
+        print_json(&shown)?;
+        if unreadable > 0 {
+            bail!("{unreadable} could not be read");
         }
     } else {
         let mut parts = Vec::new();
-        if !entries.is_empty() {
-            parts.push(show::topics(&entries, terminal_width()));
+        for (list, entries) in &shown {
+            if args.all_repos {
+                parts.push(show::repo(&list.repo, entries, terminal_width()));
+            } else {
+                parts.push(show::topics(entries, terminal_width()));
+            }
         }
         if hidden > 0 {
             parts.push(format!("{hidden} rejected, see --all"));
         }
         if !parts.is_empty() {
             say(parts.join("\n\n"));
-        } else if listing.unreadable == 0 {
+        } else if unreadable == 0 {
             say("Nothing on the list");
         }
     }
     Ok(())
 }
 
-fn print_json(store: &Store, entries: &[Entry]) -> Result<()> {
-    let entries: Vec<JsonEntry> = entries
-        .iter()
-        .map(|entry| JsonEntry {
-            id: entry.id,
-            path: store.path_of(entry.id),
-            body: &entry.body,
-            entry,
-        })
-        .collect();
-    say(serde_json::to_string_pretty(&entries)?);
+fn print_json(lists: &[(&List, Vec<Entry>)]) -> Result<()> {
+    let mut json = Vec::new();
+    for (list, entries) in lists {
+        for entry in entries {
+            json.push(JsonEntry {
+                repo: &list.repo,
+                id: entry.id,
+                path: list.path_of(entry.id),
+                body: &entry.body,
+                entry,
+            });
+        }
+    }
+    say(serde_json::to_string_pretty(&json)?);
     Ok(())
 }
 

@@ -60,6 +60,7 @@ snag done 3               # off the list
 snag done 4 --rejected "too rare, and it fails closed"
 
 snag -C ~/code/api list   # any command, for another repo
+snag list --all-repos     # the lists of all repos, from any directory
 ```
 
 In a git hook, use `-C` for another repo and not `cd`: git can point every command there to the hook's repo, whatever directory it runs in. A `SNAG_DIR` that is only meant for the current repo also counts for the other one, so leave it out: `env -u SNAG_DIR snag -C ~/code/api list`.

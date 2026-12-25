@@ -26,7 +26,7 @@ impl fmt::Display for Step {
 pub fn sync(store: &Store, dry_run: bool) -> Result<()> {
     let mut github = GitHub::default();
     let mut steps = Vec::new();
-    let listing = store.read_all()?;
+    let listing = store.list.read_all()?;
     let mut failed = listing.unreadable;
     for entry in listing.entries {
         match next_step(&entry, &mut github) {

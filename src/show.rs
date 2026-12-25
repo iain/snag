@@ -12,7 +12,16 @@ const MINIMAL_ROOM: usize = 10;
 const PLAIN: Style = Style::new();
 const BOLD: Style = Style::new().bold();
 const DIMMED: Style = Style::new().dimmed();
+const REPO: Style = Style::new().bold().underline();
 const NUMBER: Style = AnsiColor::Cyan.on_default();
+
+/// The list of one of several repos, below its name.
+pub fn repo(name: &str, entries: &[Entry], width: Option<usize>) -> String {
+    let indent = "  ";
+    let width = width.map(|width| width.saturating_sub(indent.len()));
+    let topics = textwrap::indent(&topics(entries, width), indent);
+    format!("{}\n{topics}", paint(REPO, name))
+}
 
 /// The list by topic. Only entries that aren't open say what their status is.
 /// Lines longer than the width go on below their start.
