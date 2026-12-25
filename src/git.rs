@@ -27,45 +27,66 @@ pub fn forget_current_repo() -> Result<()> {
 pub fn git_dir() -> Result<PathBuf> {
     let path = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .context("not in a git repo")?;
-    Ok(PathBuf::from(shared_by_worktrees(&path)))
+    Ok(shared_by_worktrees(Path::new(&path)))
 }
 
 /// Git gives a submodule another directory in each worktree of its project:
 /// .git/worktrees/<name>/modules/lib instead of .git/modules/lib.
-fn shared_by_worktrees(git_dir: &str) -> String {
-    if let Some((project, rest)) = git_dir.split_once("/.git/worktrees/")
-        && let Some((_, submodule)) = rest.split_once("/modules/")
-    {
-        format!("{project}/.git/modules/{submodule}")
-    } else {
-        git_dir.to_string()
+fn shared_by_worktrees(git_dir: &Path) -> PathBuf {
+    for (parent, submodule) in parents_of_submodule(git_dir) {
+        let is_worktree = parent.join("commondir").is_file();
+        if is_worktree && let Some(project) = parent.ancestors().nth(2) {
+            return project.join(submodule);
+        }
     }
+    git_dir.to_path_buf()
+}
+
+/// The git directories that a submodule's own is in, nearest first, each with
+/// the path from there. More than one when it's a submodule of a submodule, and
+/// none when it isn't a submodule.
+fn parents_of_submodule(git_dir: &Path) -> impl Iterator<Item = (&Path, &Path)> {
+    git_dir.ancestors().skip(1).filter_map(move |parent| {
+        let submodule = git_dir.strip_prefix(parent).ok()?;
+        if submodule.starts_with("modules") && parent.join("HEAD").is_file() {
+            Some((parent, submodule))
+        } else {
+            None
+        }
+    })
 }
 
 /// Whether the repo is still where it was. The shared directory of a submodule
-/// may not exist, as it can be checked out in just a worktree, so that goes by
-/// its project.
+/// may not exist, as it can be checked out in just a worktree.
 pub fn repo_exists(git_dir: &Path) -> bool {
-    if let Some(project) = project_of_submodule(git_dir) {
-        project.exists()
+    git_dir.exists()
+        || parents_of_submodule(git_dir)
+            .any(|(project, submodule)| is_in_a_worktree(project, submodule))
+}
+
+fn is_in_a_worktree(project: &Path, submodule: &Path) -> bool {
+    if let Ok(worktrees) = project.join("worktrees").read_dir() {
+        worktrees
+            .flatten()
+            .any(|worktree| worktree.path().join(submodule).exists())
     } else {
-        git_dir.exists()
+        false
     }
 }
 
-/// The git directory of the project that a submodule is part of.
-fn project_of_submodule(git_dir: &Path) -> Option<PathBuf> {
-    let (project, _) = git_dir.to_str()?.split_once("/.git/modules/")?;
-    Some(Path::new(project).join(".git"))
+fn is_submodule(git_dir: &Path) -> bool {
+    parents_of_submodule(git_dir).next().is_some()
 }
 
-/// The name of the directory that holds .git, or another hidden name such as
-/// .bare. Submodules and bare repos have a git directory with a name of its own.
+/// A project's git directory is hidden in it, as .git or another name such as
+/// .bare, so it's named after the project. Submodules and bare repos have a git
+/// directory with a name of its own, which can start with a dot too.
 pub fn repo_name(git_dir: &Path) -> Result<String> {
     let own_name = file_name(git_dir)?;
-    if own_name.starts_with('.') && project_of_submodule(git_dir).is_none() {
-        let parent = git_dir.parent().context("the repo has no directory")?;
-        file_name(parent)
+    let project = git_dir.parent().context("the repo has no directory")?;
+    let has_checkouts = project.join(".git").exists() || git_dir.join("worktrees").exists();
+    if own_name.starts_with('.') && has_checkouts && !is_submodule(git_dir) {
+        file_name(project)
     } else {
         Ok(own_name.trim_end_matches(".git").to_string())
     }

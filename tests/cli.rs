@@ -36,6 +36,14 @@ impl Sandbox {
         repo
     }
 
+    /// Makes a submodule, with its git directory where git would put it.
+    fn submodule(&self, git_dir: &str, checkout: &str) {
+        let root = self.dir.path();
+        fs::create_dir_all(root.join(git_dir).parent().unwrap()).unwrap();
+        let separate = format!("--separate-git-dir={git_dir}");
+        git(root, &["init", "-q", &separate, checkout]);
+    }
+
     fn store(&self) -> PathBuf {
         self.dir.path().join("state/snag")
     }
@@ -127,6 +135,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
+}
+
+fn add_worktree(repo: &Path, checkout: &str) {
+    git(repo, &["worktree", "add", "-q", "--orphan", checkout]);
 }
 
 #[test]
@@ -846,24 +858,15 @@ fn a_file_with_another_kind_of_name_is_not_a_snag() {
 fn bare_repos_and_submodules_have_a_list_of_their_own() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
-    let submodule = root.join("app/lib");
     git(root, &["init", "-q", "--bare", "server.git"]);
     git(root, &["init", "-q", "--bare", "project/.bare"]);
-    fs::create_dir_all(root.join("app/.git/modules")).unwrap();
-    git(
-        root,
-        &[
-            "init",
-            "-q",
-            "--separate-git-dir=app/.git/modules/lib",
-            "app/lib",
-        ],
-    );
+    fs::write(root.join("project/.git"), "gitdir: ./.bare\n").unwrap();
+    sandbox.submodule("app/.git/modules/lib", "app/lib");
 
     for dir in [
         root.join("server.git"),
-        root.join("project/.bare"),
-        submodule,
+        root.join("project"),
+        root.join("app/lib"),
     ] {
         sandbox
             .snag_in(&dir, &["add", "Tabs", "--topic=a"])
@@ -881,13 +884,29 @@ fn a_hidden_git_directory_can_have_any_name() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
     git(root, &["init", "-q", "--bare", "project/.repo"]);
+    add_worktree(&root.join("project/.repo"), "../main");
 
     sandbox
-        .snag_in(&root.join("project/.repo"), &["add", "Tabs", "--topic=a"])
+        .snag_in(&root.join("project/main"), &["add", "Tabs", "--topic=a"])
         .assert()
         .success();
 
     assert!(sandbox.store().join("project/1.md").exists());
+}
+
+#[test]
+fn a_hidden_bare_repo_without_a_project_around_it_has_its_own_name() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    git(root, &["init", "-q", "--bare", ".dotfiles"]);
+
+    sandbox
+        .snag_in(root, &["add", "Tabs", "--topic=a"])
+        .env("GIT_DIR", root.join(".dotfiles"))
+        .assert()
+        .success();
+
+    assert!(sandbox.store().join(".dotfiles/1.md").exists());
 }
 
 #[test]
@@ -1079,15 +1098,9 @@ fn a_command_that_fails_does_not_claim_the_list() {
 fn a_submodule_has_one_list_in_all_worktrees_of_its_project() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
-    for (git_dir, checkout) in [
-        ("app/.git/modules/lib", "app/lib"),
-        ("app/.git/worktrees/other/modules/lib", "other/lib"),
-    ] {
-        fs::create_dir_all(root.join(git_dir).parent().unwrap()).unwrap();
-        fs::create_dir_all(root.join(checkout)).unwrap();
-        let separate = format!("--separate-git-dir={git_dir}");
-        git(root, &["init", "-q", &separate, checkout]);
-    }
+    add_worktree(&sandbox.repo(), "../other");
+    sandbox.submodule("app/.git/modules/lib", "app/lib");
+    sandbox.submodule("app/.git/worktrees/other/modules/lib", "other/lib");
     sandbox
         .snag_in(&root.join("app/lib"), &["add", "Tabs", "--topic=a"])
         .assert()
@@ -1101,13 +1114,36 @@ fn a_submodule_has_one_list_in_all_worktrees_of_its_project() {
 }
 
 #[test]
+fn worktrees_share_the_list_of_a_submodule_whatever_the_git_directory_is_called() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    git(root, &["init", "-q", "--bare", "project/.bare"]);
+    for worktree in ["one", "two"] {
+        add_worktree(&root.join("project/.bare"), &format!("../{worktree}"));
+        sandbox.submodule(
+            &format!("project/.bare/worktrees/{worktree}/modules/.vim"),
+            &format!("project/{worktree}/vim"),
+        );
+    }
+    sandbox
+        .snag_in(&root.join("project/one/vim"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    sandbox
+        .snag_in(&root.join("project/two/vim"), &["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"));
+    assert!(sandbox.store().join(".vim/1.md").exists());
+}
+
+#[test]
 fn a_submodule_that_is_only_in_a_worktree_keeps_its_list_to_itself() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
-    let git_dir = "app/.git/worktrees/other/modules/lib";
-    fs::create_dir_all(root.join(git_dir).parent().unwrap()).unwrap();
-    let separate = format!("--separate-git-dir={git_dir}");
-    git(root, &["init", "-q", &separate, "other/lib"]);
+    add_worktree(&sandbox.repo(), "../other");
+    sandbox.submodule("app/.git/worktrees/other/modules/lib", "other/lib");
     git(root, &["init", "-q", "elsewhere/lib"]);
     sandbox
         .snag_in(&root.join("other/lib"), &["add", "Tabs", "--topic=a"])
@@ -1122,19 +1158,30 @@ fn a_submodule_that_is_only_in_a_worktree_keeps_its_list_to_itself() {
 }
 
 #[test]
+fn a_submodule_that_became_a_repo_of_its_own_keeps_its_list() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    sandbox.submodule("app/.git/modules/lib", "app/lib");
+    sandbox
+        .snag_in(&root.join("app/lib"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    fs::remove_dir_all(root.join("app/.git/modules/lib")).unwrap();
+    git(root, &["init", "-q", "elsewhere/lib"]);
+
+    sandbox
+        .snag_in(&root.join("elsewhere/lib"), &["list"])
+        .assert()
+        .success()
+        .stdout(contains("Tabs"));
+}
+
+#[test]
 fn a_submodule_can_have_a_name_that_starts_with_a_dot() {
     let sandbox = Sandbox::new();
     let root = sandbox.dir.path();
-    fs::create_dir_all(root.join("app/.git/modules")).unwrap();
-    git(
-        root,
-        &[
-            "init",
-            "-q",
-            "--separate-git-dir=app/.git/modules/.vim",
-            "app/vim",
-        ],
-    );
+    sandbox.submodule("app/.git/modules/.vim", "app/vim");
 
     sandbox
         .snag_in(&root.join("app/vim"), &["add", "Tabs", "--topic=a"])
