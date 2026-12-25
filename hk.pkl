@@ -20,6 +20,11 @@ hooks {
       ...linters
     }
   }
+  ["commit-msg"] {
+    steps {
+      ["conventional_commit"] = Builtins.check_conventional_commit
+    }
+  }
   ["check"] {
     steps {
       ...linters

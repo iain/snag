@@ -133,6 +133,8 @@ mise run install   # build this version and install it
 
 The tests run the real binary in a sandbox with a fake `gh`, so they never touch your list or GitHub.
 
+`hk install` checks every commit in this repo. Messages follow [Conventional Commits](https://www.conventionalcommits.org), such as `feat: add colors to the list` or `fix(sync): follow the right branch`.
+
 Before you build a feature, read [BETS.md](BETS.md): it says what `snag` leaves out on purpose, and what would change that.
 
 ## License
