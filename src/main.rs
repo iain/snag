@@ -123,6 +123,18 @@ struct ListArgs {
     json: bool,
 }
 
+impl ListArgs {
+    fn shows(&self, entry: &Entry) -> bool {
+        if self.all {
+            true
+        } else if self.rejected {
+            entry.is_rejected()
+        } else {
+            !entry.is_rejected()
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct JsonEntry<'a> {
     repo: &'a str,
@@ -256,7 +268,7 @@ fn list_all(lists: &[List], args: ListArgs) -> Result<()> {
                 unreadable += listing.unreadable;
                 let mut entries = Vec::new();
                 for entry in listing.entries {
-                    if args.all || entry.is_rejected() == args.rejected {
+                    if args.shows(&entry) {
                         entries.push(entry);
                     } else if entry.is_rejected() {
                         hidden += 1;
