@@ -295,11 +295,11 @@ fn edit(list: &List, id: u32) -> Result<()> {
 
 fn print_one(list: &List, args: ShowArgs) -> Result<()> {
     let entry = list.entry(args.id)?;
-    let json = JsonEntry::new(list, &entry);
     if args.json {
-        say(serde_json::to_string_pretty(&json)?);
+        say(serde_json::to_string_pretty(&JsonEntry::new(list, &entry))?);
     } else if let Some(field) = args.field {
-        let value = plain(&serde_json::to_value(json)?[field]);
+        let json = serde_json::to_value(JsonEntry::new(list, &entry))?;
+        let value = plain(&json[field]);
         if !value.is_empty() {
             say(value);
         }
