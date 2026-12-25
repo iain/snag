@@ -6,11 +6,17 @@ use anyhow::{Context, Result};
 
 use crate::process::run;
 
-/// In a hook, git sets variables that point to the hook's repo, and they win
-/// from the directory we're in. Without them, git and gh use the directory.
-/// Only call this while there is one thread.
+/// In a hook, git can set variables that point to the hook's repo, and they win
+/// from the directory we're in. So does GH_REPO, for gh. Without them, git and
+/// gh use the directory. Only call this while there is one thread.
 pub fn forget_current_repo() -> Result<()> {
-    for name in git(&["rev-parse", "--local-env-vars"])?.lines() {
+    let git_variables = git(&["rev-parse", "--local-env-vars"])?;
+    let point_to_a_repo = git_variables
+        .lines()
+        // The user's own settings, such as which directories are safe.
+        .filter(|name| !name.starts_with("GIT_CONFIG"))
+        .chain(["GH_REPO"]);
+    for name in point_to_a_repo {
         // SAFETY: no other thread can be reading the environment.
         unsafe { env::remove_var(name) };
     }

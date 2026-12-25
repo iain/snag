@@ -61,6 +61,7 @@ impl Sandbox {
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("PATH", path)
             .env_remove("SNAG_DIR")
+            .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
             .args(args);
         command
@@ -656,18 +657,36 @@ fn another_repo_can_be_given_in_a_git_hook() {
 }
 
 #[test]
-fn sync_asks_github_about_the_other_repo_in_a_git_hook() {
+fn sync_asks_github_about_the_other_repo_whatever_the_environment_says() {
     let sandbox = Sandbox::new();
+    let hooked = sandbox.other_repo();
     sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
-    sandbox.gh(r#"test -z "$GIT_DIR" && echo '{"state":"CLOSED"}'"#);
+    sandbox.gh(r#"test -z "$GIT_DIR$GH_REPO" && echo '{"state":"CLOSED"}'"#);
 
     sandbox
         .snag_in(sandbox.dir.path(), &["-C", "app", "sync"])
-        .env("GIT_DIR", sandbox.dir.path().join("infra/.git"))
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GH_REPO", "me/infra")
         .assert()
         .success();
 
     assert!(!sandbox.run(&["list"]).contains("waiting"));
+}
+
+#[test]
+fn git_config_from_the_environment_counts_for_another_repo_too() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+
+    sandbox
+        .snag(&["-C", "../infra", "list"])
+        // Git only trusts a repo of another user when the config says so.
+        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.directory")
+        .env("GIT_CONFIG_VALUE_0", "*")
+        .assert()
+        .success();
 }
 
 #[test]

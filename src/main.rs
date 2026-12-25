@@ -26,7 +26,7 @@ use store::Store;
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// Run as if started in this directory, for the list of another repo
+    /// Run as if started in this directory, for the list of another repo, whatever GIT_DIR and GH_REPO say
     #[arg(short = 'C', global = true, value_name = "PATH")]
     directory: Option<PathBuf>,
     /// Use colors; auto does in a terminal, unless NO_COLOR is set
