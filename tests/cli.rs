@@ -771,6 +771,21 @@ fn a_list_that_cannot_be_read_does_not_hide_the_other_repos() {
 }
 
 #[test]
+fn files_next_to_the_lists_are_not_lists() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let notes = sandbox.repo().join("notes.txt");
+    fs::write(&notes, "").unwrap();
+    symlink(&notes, sandbox.store().join("notes.txt")).unwrap();
+
+    sandbox
+        .snag(&["list", "--all-repos"])
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
 fn a_snag_that_cannot_be_reached_is_not_taken_for_a_finished_one() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a"]);

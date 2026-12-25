@@ -105,7 +105,7 @@ impl List {
             let file = file?;
             let repo = file.file_name().to_string_lossy().into_owned();
             // The history and its lock are next to the lists.
-            if repo != ".git" && !file.file_type()?.is_file() {
+            if repo != ".git" && !file.path().is_file() {
                 lists.push(Self {
                     repo,
                     dir: file.path(),
