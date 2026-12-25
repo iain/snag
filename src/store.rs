@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::entry::Entry;
-use crate::git::{History, git_dir, repo_name};
+use crate::git::{History, git_dir, repo_exists, repo_name};
 
 const NEXT_ID: &str = "next-id";
 /// Holds the path of the repo's git directory.
@@ -56,7 +56,7 @@ impl Store {
         let file = self.dir.join(OWNER);
         if file.exists() {
             let owner = PathBuf::from(fs::read_to_string(file)?.trim_end());
-            if owner.exists() && owner != self.git_dir {
+            if repo_exists(&owner) && owner != self.git_dir {
                 bail!(
                     "the list \"{}\" belongs to {}: set SNAG_DIR to keep another one for this repo",
                     self.repo,

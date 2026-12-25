@@ -352,9 +352,9 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
     );
 }
 
-const OPEN: &str = r#"{"number":12,"state":"OPEN","mergedAt":null,"closedAt":null,"isCrossRepository":false,"author":{"login":"me"}}"#;
-const MERGED: &str = r#"{"number":12,"state":"MERGED","mergedAt":"2999-01-01T00:00:00Z","closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"author":{"login":"me"}}"#;
-const CLOSED: &str = r#"{"number":12,"state":"CLOSED","mergedAt":null,"closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"author":{"login":"me"}}"#;
+const OPEN: &str = r#"{"number":12,"state":"OPEN","mergedAt":null,"closedAt":null,"isCrossRepository":false,"headRefName":"fix/tabs","author":{"login":"me"}}"#;
+const MERGED: &str = r#"{"number":12,"state":"MERGED","mergedAt":"2999-01-01T00:00:00Z","closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"headRefName":"fix/tabs","author":{"login":"me"}}"#;
+const CLOSED: &str = r#"{"number":12,"state":"CLOSED","mergedAt":null,"closedAt":"2999-01-01T00:00:00Z","isCrossRepository":false,"headRefName":"fix/tabs","author":{"login":"me"}}"#;
 
 #[test]
 fn sync_opens_a_snag_once_the_pr_it_waits_for_is_no_longer_open() {
@@ -674,6 +674,20 @@ fn bare_repos_and_submodules_have_a_list_of_their_own() {
 }
 
 #[test]
+fn a_hidden_git_directory_can_have_any_name() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    git(root, &["init", "-q", "--bare", "project/.repo"]);
+
+    sandbox
+        .snag_in(&root.join("project/.repo"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    assert!(sandbox.store().join("project/1.md").exists());
+}
+
+#[test]
 fn a_list_belongs_to_one_repo_which_can_be_moved() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a"]);
@@ -778,6 +792,21 @@ fn sync_follows_your_own_pr_from_a_fork() {
     assert!(list.contains("Tabs  (PR #12)"), "{list}");
 }
 
+/// With an author, `gh` matches every branch that starts with the name.
+#[test]
+fn sync_ignores_your_pr_from_a_branch_whose_name_only_starts_the_same() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["take", "1"]);
+    let from_my_fork = MERGED
+        .replace("Repository\":false", "Repository\":true")
+        .replace("fix/tabs", "fix/tabs-on-mobile");
+
+    let list = sandbox.list_after_sync_with(&from_my_fork);
+
+    assert!(list.contains("in progress on fix/tabs"), "{list}");
+}
+
 #[test]
 fn adding_says_when_sync_cannot_follow_what_a_snag_waits_for() {
     let sandbox = Sandbox::new();
@@ -866,6 +895,27 @@ fn a_submodule_has_one_list_in_all_worktrees_of_its_project() {
         .assert()
         .success()
         .stdout(contains("Tabs"));
+}
+
+#[test]
+fn a_submodule_that_is_only_in_a_worktree_keeps_its_list_to_itself() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    let git_dir = "app/.git/worktrees/other/modules/lib";
+    fs::create_dir_all(root.join(git_dir).parent().unwrap()).unwrap();
+    let separate = format!("--separate-git-dir={git_dir}");
+    git(root, &["init", "-q", &separate, "other/lib"]);
+    git(root, &["init", "-q", "elsewhere/lib"]);
+    sandbox
+        .snag_in(&root.join("other/lib"), &["add", "Tabs", "--topic=a"])
+        .assert()
+        .success();
+
+    sandbox
+        .snag_in(&root.join("elsewhere/lib"), &["list"])
+        .assert()
+        .failure()
+        .stderr(contains("belongs to"));
 }
 
 #[test]

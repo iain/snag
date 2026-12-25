@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::process::run;
 
-const FIELDS: &str = "number,state,mergedAt,closedAt,isCrossRepository";
+const FIELDS: &str = "number,state,mergedAt,closedAt,isCrossRepository,headRefName";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +17,7 @@ pub struct PullRequest {
     merged_at: Option<Timestamp>,
     closed_at: Option<Timestamp>,
     is_cross_repository: bool,
+    head_ref_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +91,10 @@ impl GitHub {
         let answer = self
             .ask(&args)
             .with_context(|| format!("could not look up the PR of {branch}"))?;
-        Ok(serde_json::from_str(&answer)?)
+        let mut pull_requests: Vec<PullRequest> = serde_json::from_str(&answer)?;
+        // With an author, gh also finds branches that only start with the name.
+        pull_requests.retain(|pr| pr.head_ref_name == branch);
+        Ok(pull_requests)
     }
 
     fn ask(&mut self, args: &[&str]) -> Result<String> {

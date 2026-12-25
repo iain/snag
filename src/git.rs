@@ -25,11 +25,28 @@ fn shared_by_worktrees(git_dir: &str) -> String {
     }
 }
 
-/// The name of the directory that holds .git, or .bare as some people call it.
-/// Submodules and bare repos have a git directory with a name of its own.
+/// Whether the repo is still where it was. The shared directory of a submodule
+/// may not exist, as it can be checked out in just a worktree, so that goes by
+/// its project.
+pub fn repo_exists(git_dir: &Path) -> bool {
+    if let Some(project) = project_of_submodule(git_dir) {
+        project.exists()
+    } else {
+        git_dir.exists()
+    }
+}
+
+/// The git directory of the project that a submodule is part of.
+fn project_of_submodule(git_dir: &Path) -> Option<PathBuf> {
+    let (project, _) = git_dir.to_str()?.split_once("/.git/modules/")?;
+    Some(Path::new(project).join(".git"))
+}
+
+/// The name of the directory that holds .git, or another hidden name such as
+/// .bare. Submodules and bare repos have a git directory with a name of its own.
 pub fn repo_name(git_dir: &Path) -> Result<String> {
     let own_name = file_name(git_dir)?;
-    if own_name == ".git" || own_name == ".bare" {
+    if own_name.starts_with('.') && project_of_submodule(git_dir).is_none() {
         let parent = git_dir.parent().context("the repo has no directory")?;
         file_name(parent)
     } else {
