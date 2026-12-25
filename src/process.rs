@@ -1,3 +1,4 @@
+use std::env;
 use std::io::ErrorKind;
 use std::process::Command;
 
@@ -17,4 +18,8 @@ pub fn run(command: &mut Command) -> Result<String> {
         let error = String::from_utf8_lossy(&output.stderr);
         bail!("{program} failed: {}", error.trim_end())
     }
+}
+
+pub fn non_empty_var(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
 }

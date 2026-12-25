@@ -69,6 +69,8 @@ impl Sandbox {
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("PATH", path)
             .env_remove("SNAG_DIR")
+            .env_remove("VISUAL")
+            .env_remove("EDITOR")
             .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
             .env_remove("RUST_BACKTRACE")
@@ -83,6 +85,21 @@ impl Sandbox {
     fn run(&self, args: &[&str]) -> String {
         let output = self.snag(args).assert().success().get_output().clone();
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> serde_json::Value {
+        serde_json::from_str(&self.run(args)).unwrap()
+    }
+
+    /// Edits snag 1 with a script as the editor, which gets the file as $1.
+    fn edit_with(&self, script: &str) -> assert_cmd::assert::Assert {
+        let editor = self.dir.path().join("bin/editor");
+        fs::write(&editor, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+        self.snag(&["show", "1", "--edit"])
+            .env("EDITOR", "editor")
+            .env("TMPDIR", self.dir.path())
+            .assert()
     }
 
     /// Replaces the GitHub CLI with a script.
@@ -228,7 +245,7 @@ fn one_snag_has_colors_too_but_not_in_its_text() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Tabs", "--topic=a", "--body=# Why"]);
 
-    let colored = sandbox.run(&["list", "1", "--color=always"]);
+    let colored = sandbox.run(&["show", "1", "--color=always"]);
 
     let expected = "<36>1<0>  <1>Tabs<0>\n<2>topic:<0> a\n<2>status:<0> open\n";
     assert!(
@@ -247,7 +264,7 @@ fn an_empty_list_says_so() {
 }
 
 #[test]
-fn listing_one_snag_shows_everything_known_about_it() {
+fn one_snag_can_be_shown_with_everything_known_about_it() {
     let sandbox = Sandbox::new();
     sandbox
         .snag(&[
@@ -263,7 +280,7 @@ fn listing_one_snag_shows_everything_known_about_it() {
         .assert()
         .success();
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
 
     for part in [
         "Tabs forget their order",
@@ -276,6 +293,219 @@ fn listing_one_snag_shows_everything_known_about_it() {
     ] {
         assert!(shown.contains(part), "{part:?} is missing from:\n{shown}");
     }
+}
+
+#[test]
+fn the_json_of_one_snag_is_the_same_as_in_the_list() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--body=Why"]);
+
+    let shown = sandbox.json(&["show", "1", "--json"]);
+
+    assert_eq!(shown, sandbox.json(&["list", "--json"])[0]);
+}
+
+#[test]
+fn one_field_can_be_shown_without_anything_around_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&[
+        "add",
+        "Tabs",
+        "--topic=tab bar",
+        "--waiting-for=#12",
+        "--file=a.ts",
+        "--file=b.ts",
+        "--body=One\n\nTwo",
+    ]);
+
+    let field = |name: &str| sandbox.run(&["show", "1", "--field", name]);
+
+    assert_eq!(field("topic"), "tab bar\n");
+    assert_eq!(field("status"), "waiting\n");
+    assert_eq!(field("waiting-for"), "#12\n");
+    assert_eq!(field("id"), "1\n");
+    assert_eq!(field("files"), "a.ts\nb.ts\n");
+    assert_eq!(field("body"), "One\n\nTwo\n");
+}
+
+#[test]
+fn a_field_that_a_snag_does_not_have_is_empty_but_it_has_to_exist() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    for field in ["pr", "files", "body"] {
+        assert_eq!(sandbox.run(&["show", "1", "--field", field]), "", "{field}");
+    }
+    sandbox
+        .snag(&["show", "1", "--field=tpoic"])
+        .assert()
+        .failure()
+        .stderr(contains("topic"));
+}
+
+#[test]
+fn a_snag_can_be_edited_in_the_users_editor() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .snag(&["show", "1", "--edit"])
+        .env("EDITOR", "sed -i.old 's/Tabs/Tab order/'")
+        .assert()
+        .success()
+        .stdout("");
+    sandbox
+        .snag(&["show", "1", "--edit"])
+        .env("VISUAL", "sed -i.old 's/order/bar/'")
+        .env("EDITOR", "false")
+        .assert()
+        .success();
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tab bar\n");
+}
+
+#[test]
+fn a_mistake_made_in_the_editor_can_be_fixed_there() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let edit = |script: &str| {
+        sandbox
+            .snag(&["show", "1", "--edit"])
+            .env("EDITOR", format!("sed -i.old '{script}'"))
+            .assert()
+    };
+
+    edit("s/open/opne/")
+        .failure()
+        .stderr(contains("app/1.md").and(contains("opne")));
+    edit("s/opne/open/").success();
+
+    assert_eq!(sandbox.run(&["list"]), "a\n  1  Tabs\n");
+}
+
+#[test]
+fn editing_does_not_undo_what_another_session_did_meanwhile() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let snag = assert_cmd::cargo::cargo_bin("snag");
+
+    let edit = sandbox.edit_with(&format!(
+        "'{}' take 1 >/dev/null; echo 'My notes' >> \"$1\"",
+        snag.display()
+    ));
+
+    let error = String::from_utf8(edit.failure().get_output().stderr.clone()).unwrap();
+    assert!(error.contains("changed while you were editing"), "{error}");
+    let shown = sandbox.run(&["show", "1"]);
+    assert!(shown.contains("in progress on fix/tabs"), "{shown}");
+    assert!(!shown.contains("My notes"), "{shown}");
+    let kept = error
+        .split_whitespace()
+        .find(|word| word.contains("1.md"))
+        .unwrap()
+        .trim_end_matches(':');
+    assert!(fs::read_to_string(kept).unwrap().contains("My notes"));
+}
+
+#[test]
+fn an_edit_is_kept_when_the_editor_fails_after_saving_it() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("echo 'My notes' >> \"$1\"; exit 1")
+        .failure()
+        .stderr(contains("your edit is kept in").and(contains("\"editor\" failed")));
+
+    assert!(!sandbox.run(&["show", "1"]).contains("My notes"));
+}
+
+#[test]
+fn what_a_crashed_editor_leaves_to_recover_is_kept() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("touch \"$(dirname \"$1\")/.1.md.swp\"; exit 1")
+        .failure()
+        .stderr(contains("your edit is kept in"));
+}
+
+#[test]
+fn nobody_else_can_read_a_snag_while_it_is_edited() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("ls -ld \"$(dirname \"$1\")\"")
+        .success()
+        .stdout(contains("drwx------"));
+}
+
+#[test]
+fn editing_does_not_bring_back_a_snag_that_was_done_meanwhile() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    let snag = assert_cmd::cargo::cargo_bin("snag");
+
+    sandbox
+        .edit_with(&format!(
+            "'{}' done 1 >/dev/null; echo 'My notes' >> \"$1\"",
+            snag.display()
+        ))
+        .failure()
+        .stderr(contains("there is no snag 1"));
+
+    assert_eq!(sandbox.run(&["list"]), "Nothing on the list\n");
+}
+
+#[test]
+fn an_edit_is_in_the_history_without_other_files_of_the_editor() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("cp \"$1\" \"$1~\"; echo 'My notes' >> \"$1\"")
+        .success();
+
+    let store = sandbox.store();
+    assert_eq!(
+        git(&store, &["log", "-1", "--format=%s"]).trim(),
+        "app: edit 1, Tabs"
+    );
+    assert!(git(&store, &["show", "HEAD:app/1.md"]).contains("My notes"));
+    assert!(!store.join("app/1.md~").exists());
+}
+
+#[test]
+fn editing_says_when_nothing_changed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    sandbox
+        .edit_with("true")
+        .success()
+        .stdout(contains("Nothing changed").and(contains("code --wait")))
+        .stderr(contains("/1.md"));
+}
+
+#[test]
+fn editing_says_why_it_cannot_start() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    let edit = |id: &str, editor: &str| {
+        sandbox
+            .snag(&["show", id, "--edit"])
+            .env("EDITOR", editor)
+            .assert()
+            .failure()
+    };
+
+    edit("1", "").stderr(contains("EDITOR"));
+    edit("1", "false").stderr(contains("false"));
+    edit("2", "touch").stderr(contains("there is no snag 2"));
+    assert!(!sandbox.store().join("app/2.md").exists());
 }
 
 #[test]
@@ -498,7 +728,7 @@ fn the_json_list_has_every_field_for_scripts_and_agents() {
         "--body=Why",
     ]);
 
-    let list: serde_json::Value = serde_json::from_str(&sandbox.run(&["list", "--json"])).unwrap();
+    let list = sandbox.json(&["list", "--json"]);
 
     assert_eq!(
         list,
@@ -760,9 +990,8 @@ fn the_json_list_says_which_repo_a_snag_is_from() {
     sandbox.run(&["add", "Tabs", "--topic=a"]);
     sandbox.run(&["-C", "../infra", "add", "DNS", "--topic=b"]);
 
-    let list = sandbox.run(&["list", "--all-repos", "--json"]);
+    let list = sandbox.json(&["list", "--all-repos", "--json"]);
 
-    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list[0]["repo"], "app");
     assert_eq!(list[0]["title"], "Tabs");
     assert_eq!(list[1]["repo"], "infra");
@@ -818,7 +1047,7 @@ fn a_snag_that_cannot_be_reached_is_not_taken_for_a_finished_one() {
         .stdout(contains("Tabs"))
         .stderr(contains("app/2.md"));
     sandbox
-        .snag(&["list", "2"])
+        .snag(&["show", "2"])
         .assert()
         .failure()
         .stderr(contains("app/2.md"));
@@ -993,7 +1222,7 @@ fn a_body_that_starts_with_code_keeps_its_indentation() {
 
     sandbox.run(&["add", "Tabs", "--topic=a", "--body=\n\n    one\n    two\n"]);
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
     assert!(shown.ends_with("\n\n    one\n    two\n"), "{shown}");
 }
 
@@ -1003,7 +1232,7 @@ fn a_body_can_start_with_a_dash() {
 
     sandbox.run(&["add", "Tabs", "--topic=a", "--body", "- a bullet"]);
 
-    let shown = sandbox.run(&["list", "1"]);
+    let shown = sandbox.run(&["show", "1"]);
     assert!(shown.contains("- a bullet"), "{shown}");
 }
 

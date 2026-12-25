@@ -1,3 +1,4 @@
+mod edit;
 mod entry;
 mod git;
 mod github;
@@ -12,11 +13,13 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use clap::builder::PossibleValuesParser;
 use clap::{Args, ColorChoice, Parser, Subcommand};
 use jiff::Timestamp;
 use serde::Serialize;
+use serde_json::Value;
 
-use entry::{Entry, Status, trim_blank_lines};
+use entry::{Entry, FIELDS, Status, trim_blank_lines};
 use output::{say, terminal_width};
 use store::{List, Store};
 
@@ -38,8 +41,10 @@ struct Cli {
 enum Command {
     /// Put a problem on the list; see list --all first, as it can be known or rejected
     Add(AddArgs),
-    /// Show the list by topic, or everything about one snag
+    /// Show the list by topic
     List(ListArgs),
+    /// Show everything about one snag
+    Show(ShowArgs),
     /// Claim snags for the branch you're on, before working on them
     Take(TakeArgs),
     /// Take snags off the list that need no fix; sync removes taken ones when their PR is merged
@@ -108,16 +113,14 @@ impl StatusArgs {
 
 #[derive(Args)]
 struct ListArgs {
-    /// Show everything about this one
-    id: Option<u32>,
     /// Include the rejected ones
     #[arg(short, long)]
     all: bool,
     /// Show only the rejected ones, with the reason
-    #[arg(long, conflicts_with_all = ["id", "all"])]
+    #[arg(long, conflicts_with = "all")]
     rejected: bool,
     /// Show the lists of all repos, from any directory
-    #[arg(long, conflicts_with = "id")]
+    #[arg(long)]
     all_repos: bool,
     #[arg(long)]
     json: bool,
@@ -135,6 +138,25 @@ impl ListArgs {
     }
 }
 
+#[derive(Args)]
+struct ShowArgs {
+    id: u32,
+    #[arg(long)]
+    json: bool,
+    /// Only print the value of this field, or nothing when the snag doesn't have it
+    #[arg(long, conflicts_with = "json", value_name = "NAME", value_parser = field_name())]
+    field: Option<String>,
+    /// Change anything about it in $VISUAL or $EDITOR, which has to wait until you close the file, like code --wait
+    #[arg(long, conflicts_with_all = ["json", "field"])]
+    edit: bool,
+}
+
+/// The names in the JSON.
+fn field_name() -> PossibleValuesParser {
+    let names = ["repo", "id", "path", "body"];
+    PossibleValuesParser::new(names.into_iter().chain(FIELDS))
+}
+
 #[derive(Serialize)]
 struct JsonEntry<'a> {
     repo: &'a str,
@@ -143,6 +165,18 @@ struct JsonEntry<'a> {
     body: &'a str,
     #[serde(flatten)]
     entry: &'a Entry,
+}
+
+impl<'a> JsonEntry<'a> {
+    fn new(list: &'a List, entry: &'a Entry) -> Self {
+        Self {
+            repo: &list.repo,
+            id: entry.id,
+            path: list.path_of(entry.id),
+            body: &entry.body,
+            entry,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -189,6 +223,7 @@ fn main() -> Result<()> {
     match command {
         Command::Add(args) => add(&Store::open()?, args),
         Command::List(args) => list(args),
+        Command::Show(args) => show(&Store::open()?, args),
         Command::Take(args) => take(&Store::open()?, args),
         Command::Done(args) => done(&Store::open()?, args),
         Command::Sync { dry_run } => sync::sync(&Store::open()?, dry_run),
@@ -239,22 +274,44 @@ fn list(args: ListArgs) -> Result<()> {
     if args.all_repos {
         list_all(&List::all()?, args)
     } else {
-        let list = Store::open()?.list;
-        if let Some(id) = args.id {
-            show_one(&list, id, args.json)
-        } else {
-            list_all(&[list], args)
-        }
+        list_all(&[Store::open()?.list], args)
     }
 }
 
-fn show_one(list: &List, id: u32, json: bool) -> Result<()> {
-    let entry = list.entry(id)?;
-    if json {
-        print_json(&[(list, vec![entry])])
+fn show(store: &Store, args: ShowArgs) -> Result<()> {
+    if args.edit {
+        edit::edit(store, args.id)
     } else {
-        say(show::details(&entry, &list.path_of(id)));
-        Ok(())
+        print_one(&store.list, args)
+    }
+}
+
+fn print_one(list: &List, args: ShowArgs) -> Result<()> {
+    let entry = list.entry(args.id)?;
+    if args.json {
+        say(serde_json::to_string_pretty(&JsonEntry::new(list, &entry))?);
+    } else if let Some(field) = args.field {
+        let json = serde_json::to_value(JsonEntry::new(list, &entry))?;
+        let value = plain(&json[field]);
+        if !value.is_empty() {
+            say(value);
+        }
+    } else {
+        say(show::details(&entry, &list.path_of(args.id)));
+    }
+    Ok(())
+}
+
+/// Without quotes, and with a line for each part of a list.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => {
+            let lines: Vec<String> = parts.iter().map(plain).collect();
+            lines.join("\n")
+        }
+        other => other.to_string(),
     }
 }
 
@@ -329,13 +386,7 @@ fn print_json(lists: &[(&List, Vec<Entry>)]) -> Result<()> {
     let mut json = Vec::new();
     for (list, entries) in lists {
         for entry in entries {
-            json.push(JsonEntry {
-                repo: &list.repo,
-                id: entry.id,
-                path: list.path_of(entry.id),
-                body: &entry.body,
-                entry,
-            });
+            json.push(JsonEntry::new(list, entry));
         }
     }
     say(serde_json::to_string_pretty(&json)?);

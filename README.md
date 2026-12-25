@@ -51,9 +51,12 @@ Hunch: the write is dropped when the page unloads.
 EOT
 
 snag list                 # by topic, with what holds each one up
-snag list 1               # everything about one
 snag list --all --json    # with the rejected ones, for scripts
 snag list --rejected      # only the rejected ones, with the reason
+
+snag show 1               # everything about one; --json for scripts
+snag show 1 --field path  # only the value of one field
+snag show 1 --edit        # open its file in $VISUAL or $EDITOR
 
 snag take 1 3             # claim them for the current branch: all or none
 snag sync                 # catch up with GitHub; -n only says what would change
@@ -110,7 +113,7 @@ found = "the review of #12"
 Reload after dragging a tab: the old order is back.
 ```
 
-Edit them however you like: that's also how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`. Fields of your own are kept, though `--json` leaves them out, but comments between the `+++` lines aren't.
+Edit them however you like, for example with `snag show 1 --edit`. That checks the file when you close it, and doesn't overwrite what another session changed meanwhile. The editor has to wait until you close the file, so use `code --wait` and not `code`. That's how you park a snag, open it again or change its topic. `parked` and `rejected` need a `reason`. Fields of your own are kept, though `--json` leaves them out, but comments between the `+++` lines aren't.
 
 The directory is a git repo of its own, with a commit for every change. Edits by hand are committed at the next change. To get a snag back that was removed:
 
