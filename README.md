@@ -62,6 +62,8 @@ snag done 4 --rejected "too rare, and it fails closed"
 snag -C ~/code/api list   # any command, for another repo
 ```
 
+In a git hook, use `-C` for another repo and not `cd`: git can point every command there to the hook's repo, whatever directory it runs in.
+
 A new snag can also start out as `--waiting-for`, `--parked` or `--rejected`.
 
 | Status | Meaning | What `snag sync` does |

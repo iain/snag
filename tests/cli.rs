@@ -28,6 +28,14 @@ impl Sandbox {
         self.dir.path().join("app")
     }
 
+    /// Makes a repo next to "app", called "infra" and on branch fix/dns.
+    fn other_repo(&self) -> PathBuf {
+        let repo = self.dir.path().join("infra");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "fix/dns"]);
+        repo
+    }
+
     fn store(&self) -> PathBuf {
         self.dir.path().join("state/snag")
     }
@@ -53,6 +61,7 @@ impl Sandbox {
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("PATH", path)
             .env_remove("SNAG_DIR")
+            .env_remove("GH_REPO")
             .env_remove("CLICOLOR_FORCE")
             .args(args);
         command
@@ -618,9 +627,7 @@ fn all_worktrees_of_a_repo_share_its_list() {
 #[test]
 fn every_command_can_be_run_for_another_repo() {
     let sandbox = Sandbox::new();
-    let other = sandbox.dir.path().join("infra");
-    fs::create_dir(&other).unwrap();
-    git(&other, &["init", "-q", "-b", "fix/dns"]);
+    let other = sandbox.other_repo();
 
     sandbox.run(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"]);
     sandbox.run(&["take", "1", "-C", "../infra"]);
@@ -632,6 +639,68 @@ fn every_command_can_be_run_for_another_repo() {
         list.contains("Slow DNS") && list.contains("fix/dns"),
         "{list}"
     );
+}
+
+#[test]
+fn another_repo_can_be_given_in_a_git_hook() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+
+    sandbox
+        .snag(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"])
+        .env("GIT_DIR", sandbox.repo().join(".git"))
+        .assert()
+        .success();
+
+    assert!(sandbox.store().join("infra/1.md").exists());
+    assert!(!sandbox.store().join("app").exists());
+}
+
+#[test]
+fn sync_asks_github_about_the_other_repo_whatever_the_environment_says() {
+    let sandbox = Sandbox::new();
+    let hooked = sandbox.other_repo();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
+    sandbox.gh(r#"test -z "$GIT_DIR$GIT_CONFIG$GH_REPO" && echo '{"state":"CLOSED"}'"#);
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["-C", "app", "sync"])
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_CONFIG", hooked.join(".git/config"))
+        .env("GH_REPO", "me/infra")
+        .assert()
+        .success();
+
+    assert!(!sandbox.run(&["list"]).contains("waiting"));
+}
+
+#[test]
+fn git_config_from_the_environment_counts_for_another_repo_too() {
+    let sandbox = Sandbox::new();
+    sandbox.other_repo();
+
+    sandbox
+        .snag(&["-C", "../infra", "list"])
+        // Git only trusts a repo of another user when the config says so.
+        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.directory")
+        .env("GIT_CONFIG_VALUE_0", "*")
+        .assert()
+        .success();
+}
+
+#[test]
+fn a_git_hook_uses_the_list_of_its_own_repo() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["add", "Tabs", "--topic=a"])
+        .env("GIT_DIR", sandbox.repo().join(".git"))
+        .assert()
+        .success();
+
+    assert!(sandbox.run(&["list"]).contains("Tabs"));
 }
 
 #[test]
