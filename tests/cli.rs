@@ -635,6 +635,51 @@ fn every_command_can_be_run_for_another_repo() {
 }
 
 #[test]
+fn another_repo_can_be_given_in_a_git_hook() {
+    let sandbox = Sandbox::new();
+    let infra = sandbox.dir.path().join("infra");
+    fs::create_dir(&infra).unwrap();
+    git(&infra, &["init", "-q", "-b", "fix/dns"]);
+
+    sandbox
+        .snag(&["-C", "../infra", "add", "Slow DNS", "--topic=dns"])
+        .env("GIT_DIR", sandbox.repo().join(".git"))
+        .assert()
+        .success();
+
+    assert!(sandbox.store().join("infra/1.md").exists());
+    assert!(!sandbox.store().join("app").exists());
+}
+
+#[test]
+fn sync_asks_github_about_the_other_repo_in_a_git_hook() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
+    sandbox.gh(r#"test -z "$GIT_DIR" && echo '{"state":"CLOSED"}'"#);
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["-C", "app", "sync"])
+        .env("GIT_DIR", sandbox.dir.path().join("infra/.git"))
+        .assert()
+        .success();
+
+    assert!(!sandbox.run(&["list"]).contains("waiting"));
+}
+
+#[test]
+fn a_git_hook_uses_the_list_of_its_own_repo() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .snag_in(sandbox.dir.path(), &["add", "Tabs", "--topic=a"])
+        .env("GIT_DIR", sandbox.repo().join(".git"))
+        .assert()
+        .success();
+
+    assert!(sandbox.run(&["list"]).contains("Tabs"));
+}
+
+#[test]
 fn a_directory_that_does_not_exist_is_named() {
     let sandbox = Sandbox::new();
 

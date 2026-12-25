@@ -165,6 +165,7 @@ fn main() -> Result<()> {
     if let Some(directory) = directory {
         env::set_current_dir(&directory)
             .with_context(|| format!("could not go to {}", directory.display()))?;
+        git::forget_current_repo()?;
     }
     let store = Store::open()?;
     match command {
