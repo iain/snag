@@ -1,11 +1,14 @@
 amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
 import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtins.pkl"
 
+local clippy = "cargo clippy --quiet --all-targets -- -D warnings"
+
 local linters = new Mapping<String, Step> {
   ["cargo_fmt"] = Builtins.cargo_fmt
   ["cargo_clippy"] = (Builtins.cargo_clippy) {
-    check = "cargo clippy --quiet --all-targets -- -D warnings"
-    fix = "cargo clippy --quiet --fix --allow-dirty --allow-staged --all-targets -- -D warnings"
+    check = clippy
+    // With --fix, clippy succeeds even when warnings are left.
+    fix = "cargo clippy --quiet --fix --allow-dirty --allow-staged --all-targets && \(clippy)"
   }
 }
 
