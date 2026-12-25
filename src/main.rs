@@ -242,9 +242,10 @@ fn list_all(store: &Store, args: ListArgs) -> Result<()> {
         if hidden > 0 {
             parts.push(format!("{hidden} rejected, see --all"));
         }
-        if !parts.is_empty() {
-            say(parts.join("\n\n"));
+        if parts.is_empty() {
+            parts.push("Nothing on the list".to_string());
         }
+        say(parts.join("\n\n"));
     }
     Ok(())
 }

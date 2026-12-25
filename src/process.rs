@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -6,9 +7,10 @@ use anyhow::{Context, Result, bail};
 /// what it printed to stderr.
 pub fn run(command: &mut Command) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = command
-        .output()
-        .with_context(|| format!("could not run {program}"))?;
+    let output = match command.output() {
+        Err(error) if error.kind() == ErrorKind::NotFound => bail!("{program} isn't installed"),
+        result => result.with_context(|| format!("could not run {program}"))?,
+    };
     if output.status.success() {
         Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
     } else {

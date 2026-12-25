@@ -203,6 +203,14 @@ fn one_snag_has_colors_too_but_not_in_its_text() {
 }
 
 #[test]
+fn an_empty_list_says_so() {
+    let sandbox = Sandbox::new();
+
+    assert_eq!(sandbox.run(&["list"]), "Nothing on the list\n");
+    assert_eq!(sandbox.run(&["list", "--json"]), "[]\n");
+}
+
+#[test]
 fn listing_one_snag_shows_everything_known_about_it() {
     let sandbox = Sandbox::new();
     sandbox
@@ -517,6 +525,27 @@ fn sync_does_what_it_can_when_github_does_not_answer() {
     let list = sandbox.run(&["list"]);
     assert!(list.contains("Stuck\n     waiting for #12"), "{list}");
     assert!(list.ends_with("  2  Due\n"), "{list}");
+}
+
+#[test]
+fn sync_says_when_the_github_cli_is_not_installed() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a", "--waiting-for=#12"]);
+    let only_git = sandbox.dir.path().join("only-git");
+    fs::create_dir(&only_git).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.exists())
+        .unwrap();
+    std::os::unix::fs::symlink(git, only_git.join("git")).unwrap();
+
+    sandbox
+        .snag(&["sync"])
+        .env("PATH", only_git)
+        .assert()
+        .failure()
+        .stderr(contains("gh isn't installed"));
 }
 
 #[test]
