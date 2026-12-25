@@ -84,20 +84,12 @@ In a terminal, the list has colors and wraps long lines. `--color always` or `--
 Agents find a lot of small problems along the way, and then either fix them in the wrong pull request or only mention them. To have them use the list, put something like this in your own `~/.claude/CLAUDE.md`, or the `AGENTS.md` your agent reads:
 
 ```markdown
-When you find a problem that doesn't belong in the current change, don't fix it.
-Run `snag list --all` to see if it's known or was rejected before, and otherwise
-add it. Quote the EOT and keep backticks and $ out of the title, or the shell runs them:
-
-    snag add "<title>" --topic "<topic>" --file <path> --body - <<'EOT'
-    <details>
-    EOT
-
-When it's in another project, put it on that list: `snag -C <path of its repo> …`.
-
-When I ask you to work on snags, run `snag sync` first, then `snag take <numbers>`
-on the branch for the fix. If that fails, it says why: leave a snag alone when another session has it.
-The list is private, so don't mention it in commits, pull requests or issues.
+Problems you find that don't belong in the current change go on a list, with
+the command `snag`. See `snag --help`. The list is private, so don't mention it
+in commits, pull requests or issues.
 ```
+
+Then ask for what you want done, such as "work on the tab bar snags".
 
 ## The files
 

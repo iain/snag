@@ -36,15 +36,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Put a problem on the list
+    /// Put a problem on the list; see list --all first, as it can be known or rejected
     Add(AddArgs),
     /// Show the list by topic, or everything about one snag
     List(ListArgs),
-    /// Claim snags before working on them
+    /// Claim snags for the branch you're on, before working on them
     Take(TakeArgs),
-    /// Take snags off the list
+    /// Take snags off the list that need no fix; sync removes taken ones when their PR is merged
     Done(DoneArgs),
-    /// Update the list with what happened on GitHub
+    /// Update the list with what happened on GitHub; run it before choosing what to work on
     Sync {
         /// Only say what would change
         #[arg(short = 'n', long)]
@@ -56,7 +56,7 @@ enum Command {
 struct AddArgs {
     #[arg(value_parser = one_line)]
     title: String,
-    /// Snags that fit together share a topic
+    /// The part of the project it's about, such as "tab bar"; snags that fit together share one
     #[arg(short, long, value_parser = one_line)]
     topic: String,
     /// A file involved; can be given more than once
