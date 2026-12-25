@@ -294,6 +294,26 @@ fn a_done_snag_leaves_the_list_and_its_number_is_not_used_again() {
 }
 
 #[test]
+fn the_rejected_snags_can_be_listed_without_the_others() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+    sandbox.run(&["add", "Colors", "--topic=a", "--rejected=ugly"]);
+
+    assert_eq!(
+        sandbox.run(&["list", "--rejected"]),
+        "a\n  2  Colors\n     rejected: ugly\n"
+    );
+}
+
+#[test]
+fn without_rejected_snags_it_does_not_say_that_the_whole_list_is_empty() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["add", "Tabs", "--topic=a"]);
+
+    assert_eq!(sandbox.run(&["list", "--rejected"]), "Nothing rejected\n");
+}
+
+#[test]
 fn the_list_says_what_holds_a_snag_up_and_only_counts_the_rejected_ones() {
     let sandbox = Sandbox::new();
     sandbox.run(&["add", "Ready", "--topic=a"]);
