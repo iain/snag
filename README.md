@@ -135,7 +135,7 @@ With [mise](https://mise.jdx.dev):
 mise install
 mise run test
 mise run lint
-mise run install   # build this version and install it
+mise run install   # build this version and install it in ~/.local/bin
 ```
 
 The tests run the real binary in a sandbox with a fake `gh`, so they never touch your list or GitHub.
