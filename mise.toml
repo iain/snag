@@ -11,5 +11,7 @@ description = "Check formatting and run clippy"
 run = "hk check --all"
 
 [tasks.install]
-description = "Build snag and install it with cargo"
-run = "cargo install --path . --locked"
+# Not in cargo's own bin directory: mise makes shims for what is there, and those
+# only work in projects that use Rust.
+description = "Build snag and install it in ~/.local/bin"
+run = "cargo install --path . --locked --root ~/.local"
