@@ -2,6 +2,9 @@
 
 A small, local list of problems you find while working on something else.
 
+> [!NOTE]
+> This repository is a mirror. Development happens on a private server, so pull requests here can't be merged.
+
 You're fixing one thing and notice three others. They don't belong in this pull request, they're too small for the issue tracker, and by tomorrow you've forgotten them. Put them on the list and carry on:
 
 ```console
